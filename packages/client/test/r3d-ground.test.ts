@@ -198,6 +198,37 @@ describe('the rectangle uploads fall back to whole textures when unsure (texsub.
   const fakeRenderer = (gl: unknown): Parameters<typeof subImageSupported>[0] =>
     ({ getContext: () => gl, state: { bindTexture: () => undefined, unbindTexture: () => undefined } }) as unknown as Parameters<typeof subImageSupported>[0];
 
+  it('gives up immediately on a persistent driver error instead of stalling the frame', () => {
+    let reads = 0;
+    const renderer = fakeRenderer({
+      texStorage2D() {}, readPixels() {}, NO_ERROR: 0,
+      getError() {
+        if (++reads > 10) throw new Error('avoid hanging the test on regression');
+        return 0x9242;
+      },
+    });
+    expect(subImageSupported(renderer)).toBe(false);
+    expect(subImageSupported(renderer)).toBe(false);
+    expect(reads).toBe(1);
+  });
+
+  it('restores the original render target and releases both handles if readback throws', () => {
+    const old = {};
+    let bound = old;
+    const freed: string[] = [];
+    const renderer = fakeRenderer({
+      texStorage2D() {}, getError: () => 0, NO_ERROR: 0, createTexture: () => 'tex', createFramebuffer: () => 'fbo',
+      getParameter: () => old, pixelStorei() {}, texImage2D() {}, texParameteri() {}, texSubImage2D() {},
+      bindFramebuffer(_target: number, fb: object) { bound = fb; },
+      framebufferTexture2D() {}, checkFramebufferStatus: () => 1, FRAMEBUFFER_COMPLETE: 1,
+      readPixels() { throw new Error('readback unavailable'); },
+      deleteTexture(tex: string) { freed.push(tex); }, deleteFramebuffer(fbo: string) { freed.push(fbo); },
+    });
+    expect(subImageSupported(renderer)).toBe(false);
+    expect(bound).toBe(old);
+    expect(freed).toEqual(['fbo', 'tex']);
+  });
+
   it('says no for a context that is not WebGL 2, one that throws, and one that gives back the wrong pixels', () => {
     expect(subImageSupported(fakeRenderer({}))).toBe(false);
     expect(subImageSupported(fakeRenderer({ texStorage2D: () => undefined, readPixels: () => undefined, getError: () => { throw new Error('lost'); } }))).toBe(false);

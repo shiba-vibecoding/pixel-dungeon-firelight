@@ -299,32 +299,31 @@ export function showCamp(options: CampScreenOptions): CampScreen {
   const rightNav = edges.querySelector<HTMLElement>('.pd-camp-edge.right')!;
   const photoIcon = rightNav.querySelector<HTMLElement>('.photo')!;
   const prefsIcon = rightNav.querySelector<HTMLElement>('.prefs')!;
-  /** What the logo gives back when .tight shrinks it (45 px of the Russian logo, 32 of the English, at 2 to 1.5). */
-  const LOGO_BACK = 16;
   let tight = false;
   const fit = (): void => {
     const box = root.getBoundingClientRect();
-    const above = top.getBoundingClientRect().bottom - box.top;
-    const below = sheet.getBoundingClientRect().top - box.top;
-    const room = Math.max(0, below - above);
-    // The room as it would be with the full-size logo (so that going tight does not undo itself): a column of three icons wants 166 px.
-    const wasTight = tight;
-    tight = room - (wasTight ? LOGO_BACK : 0) < 166;
-    if (tight !== wasTight) {
+    // Measure the actual scene, including when the sheet sits beside it.
+    // Four buttons need 10 + 4 * 48 + 3 * 6 = 220 px. Leave room for the logo
+    // growing back before switching out of compact mode, to prevent oscillation.
+    let scene = edges.getBoundingClientRect();
+    const compact = scene.height < 220 + (tight ? (box.width >= 900 ? 68 : 23) : 0);
+    if (compact !== tight) {
+      tight = compact;
       root.classList.toggle('tight', tight);
       if (tight) leftNav.append(photoIcon);
       else rightNav.insertBefore(photoIcon, prefsIcon);
+      scene = edges.getBoundingClientRect();
     }
     // The fire and the hero span some 64 scene pixels across (camp.ts FIRE at 24, HERO at 50): they fit the width with a margin.
-    const scale = Math.max(4, Math.min(10, Math.floor(room / 56), Math.floor(box.width / 66)));
+    const scale = Math.max(4, Math.min(10, Math.floor(scene.height / 56), Math.floor(scene.width / 66)));
     camp.setScale(scale);
     camp.resize();
     // Their middle (scene x 38) at the middle of the screen, not the scene's own (x 47).
-    const left = `calc(50% + ${9 * scale}px)`;
+    const left = `${Math.round(scene.left - box.left + scene.width / 2 + 9 * scale)}px`;
     camp.canvas.style.left = left;
     camp.layer.style.left = left;
     // Scene row 112 is the middle of the hero and the fire (camp.ts HERO, FIRE).
-    camp.shift(Math.min(camp.ext, Math.round((above + below) / 2 - 112 * scale)));
+    camp.shift(Math.min(camp.ext, Math.round(scene.top - box.top + scene.height / 2 - 112 * scale)));
   };
   const refit = (): void => {
     camp.resize();
@@ -342,7 +341,7 @@ export function showCamp(options: CampScreenOptions): CampScreen {
         refit();
       });
     });
-    for (const node of [root, top, sheet]) watch.observe(node, { box: 'border-box' });
+    for (const node of [root, top, edges, sheet]) watch.observe(node, { box: 'border-box' });
   }
   return { camp };
 }

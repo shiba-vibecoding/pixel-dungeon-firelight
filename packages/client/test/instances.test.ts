@@ -2,7 +2,7 @@ import { fingerprint } from '@pd/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { REQUEST_TIMEOUT_MS, runApi } from '../src/checked';
 import { Lease } from '../src/instance';
-import { leaseKey, setEvictContext, twinKey, journalKey } from '../src/savestore';
+import { leaseKey, readSlot, setEvictContext, twinKey, journalKey } from '../src/savestore';
 import { planStart } from '../src/startplan';
 import { KEY, canon, events, FakeServer, installGlobals, kill, openPage, reload, turn } from './pagekit';
 import { MemStorage } from './savekit';
@@ -30,6 +30,19 @@ const storageEvent = (key: string): void => {
 };
 
 describe('two copies of the game on one device', () => {
+  it('closing the older window before a storage event cannot roll back the newer window', async () => {
+    const storage = new MemStorage();
+    const older = await openPage(storage, null);
+    for (let i = 0; i < 5; i++) turn(older);
+    const newer = await openPage(storage, null);
+    for (let i = 0; i < 12; i++) turn(newer);
+    const writes = storage.writes;
+    older.session.close();
+    expect(storage.writes).toBe(writes);
+    expect(canon(readSlot(storage, KEY).run!.world)).toBe(canon(newer.session.world!));
+    newer.session.close();
+  });
+
   it('the newer takes the run; the older stands aside, plays nothing and writes nothing', async () => {
     const storage = new MemStorage();
     const older = await openPage(storage, null, { copy: 'older' });
@@ -316,5 +329,21 @@ describe('the requests', () => {
     const answer = await api.sync({ id: 'r', slot: 'dungeon', seq: 0, ranked: true }, [], null, true);
     expect(answer).toBe('offline');
     expect(beacons).toEqual([{ url: 'http://127.0.0.1:1/run', type: 'text/plain' }]);
+  });
+
+  it('a stalled keepalive also times out while the game stays open, without duplicating it as a beacon', async () => {
+    let signal: AbortSignal | undefined;
+    const sendBeacon = vi.fn();
+    vi.stubGlobal('navigator', { sendBeacon });
+    vi.stubGlobal('fetch', (_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+      signal = init.signal ?? undefined;
+      signal?.addEventListener('abort', () => reject(new Error('aborted')));
+    }));
+    const api = runApi('ws://127.0.0.1:1', () => ({ id: 'dev' }), true)!;
+    const answer = api.sync({ id: 'r', slot: 'dungeon', seq: 0, ranked: true }, [], null, true);
+    await settle(REQUEST_TIMEOUT_MS + 1);
+    expect(signal?.aborted).toBe(true);
+    await expect(answer).resolves.toBe('offline');
+    expect(sendBeacon).not.toHaveBeenCalled();
   });
 });

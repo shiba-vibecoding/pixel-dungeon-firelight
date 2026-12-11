@@ -65,8 +65,14 @@ export function gasCells(world: World, depth: number): Set<number> {
  */
 export function stepDanger(world: World, hero: Hero, cell: number): Danger | null {
   const floor = world.floors[hero.depth];
-  if ((hero.gasImmune ?? 0) <= 0 && seenCells(world, hero.depth)[cell] && gassed(floor, cell) && !gassed(floor, hero.pos)) return 'gas';
+  if (floor?.gas && (hero.gasImmune ?? 0) <= 0 && seenCells(world, hero.depth)[cell] && gassed(floor, cell) && !gassed(floor, hero.pos)) return 'gas';
   return null;
+}
+
+/** Recheck on the actual turn of entry. A cloud can spread, appear in sight or
+ * outlast immunity between planning the walk and sending its next move. */
+export function cloudBlocksStep(world: World, hero: Hero, cell: number, enabled: boolean): boolean {
+  return enabled && stepDanger(world, hero, cell) !== null;
 }
 
 /** The first danger on a walk, with its place in it. */

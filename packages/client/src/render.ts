@@ -108,6 +108,12 @@ const FOG_FORGET_MS = 260;
 
 function drawFog(ctx: CanvasRenderingContext2D, level: Level, visible: readonly boolean[], explored: readonly boolean[], now: number): void {
   if (!fogCanvas) return;
+  // The title and connecting screens share one all-visible mask. Both fog layers
+  // would be transparent, including the expensive full-screen saturation blend.
+  if (visible === explored && visible.length === LENGTH && visible.every(Boolean)) {
+    fogLevel = null;
+    return;
+  }
   const fresh = fogLevel !== level || !fogDark;
   if (fresh) {
     fogCanvas.width = WIDTH;
@@ -441,13 +447,27 @@ export function render(
 
   // Slowly drifting water under the transparent parts of water tiles.
   const water = assets.water[levelRegion(level)]!;
-  const pattern = ctx.createPattern(water, 'repeat')!;
-  const drift = (now / 120) % water.width;
-  pattern.setTransform(new DOMMatrix().translate(drift, drift * 0.5));
-  ctx.fillStyle = pattern;
-  for (let i = 0; i < LENGTH; i++) {
-    if (isWater(level.map[i]!)) {
-      ctx.fillRect((i % WIDTH) * TILE, Math.trunc(i / WIDTH) * TILE, TILE, TILE);
+  const pattern = ctx.createPattern(water, 'repeat');
+  if (pattern) {
+    const drift = quality.reducedMotion ? 0 : (now / 120) % water.width;
+    pattern.setTransform(new DOMMatrix().translate(drift, drift * 0.5));
+    ctx.fillStyle = pattern;
+    // Clip to the actual pixel-snapped viewport. The pattern is world-aligned,
+    // so a horizontal strip looks the same as its tiles drawn separately.
+    const unit = camera.zoom * TILE;
+    const px = Math.round(camera.x * camera.zoom);
+    const py = Math.round(camera.y * camera.zoom);
+    const left = Math.max(0, Math.floor(px / unit));
+    const right = Math.min(WIDTH, Math.ceil((px + canvas.width) / unit));
+    const bottom = Math.min(HEIGHT, Math.ceil((py + canvas.height) / unit));
+    for (let y = Math.max(0, Math.floor(py / unit)); y < bottom; y++) {
+      const row = y * WIDTH;
+      for (let x = left; x < right; x++) {
+        if (!isWater(level.map[row + x]!)) continue;
+        const start = x;
+        while (x + 1 < right && isWater(level.map[row + x + 1]!)) x++;
+        ctx.fillRect(start * TILE, y * TILE, (x + 1 - start) * TILE, TILE);
+      }
     }
   }
   ctx.drawImage(baked, 0, 0);

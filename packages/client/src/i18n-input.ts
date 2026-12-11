@@ -38,6 +38,11 @@ export const INPUT_EN = {
   path: {
     /** The tag over the target while a route waits for its second tap. */
     tag: (steps: number): string => `${steps} ${steps === 1 ? 'step' : 'steps'} · tap again`,
+    entrance: 'Back to start',
+    exit: 'To the exit',
+    go: (steps: number): string => `Walk · ${steps} ${steps === 1 ? 'step' : 'steps'}`,
+    blocked: 'No explored route avoids the dangers ahead.',
+    help: 'Use the full map to plot a route to a staircase you’ve found. Press “Walk” to reach it, then tap the stairs to change floors.',
   },
   /** «What was»: the last wounds, with what dealt each. */
   feed: {

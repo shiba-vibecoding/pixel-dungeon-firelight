@@ -128,6 +128,7 @@ export function decodeSnapshot(raw: string): Decoded {
     } catch {
       return { ok: false };
     }
+    if (!Number.isSafeInteger(trailer.gen) || trailer.gen < 0) return { ok: false };
     const head = raw.slice(0, at);
     if (!raw.endsWith('}') || head.length !== trailer.n || checksum(head) !== trailer.sum) return { ok: false, gen: trailer.gen };
     const save = JSON.parse(`${head}}`) as SoloSave;
@@ -170,7 +171,7 @@ function decodeJournal(raw: string): Journal | null {
     const text = raw.slice(bar + 1);
     if (checksum(text) !== raw.slice(0, bar)) return null;
     const journal = JSON.parse(text) as Journal;
-    return Array.isArray(journal.a) && typeof journal.g === 'number' && typeof journal.f === 'string' ? journal : null;
+    return Array.isArray(journal.a) && Number.isSafeInteger(journal.g) && journal.g >= 0 && typeof journal.f === 'string' ? journal : null;
   } catch {
     return null;
   }
@@ -180,7 +181,7 @@ function decodeJournal(raw: string): Journal | null {
 
 export interface SlotRead {
   /** The run to carry on from: its world as of the last action the journal held, and the server's standing for it. */
-  run: { world: World; check: SavedCheck | null; version: number } | null;
+  run: { world: World; check: SavedCheck | null; version: number; gen: number } | null;
   /**
    * Something older stood in for what was lost: 'backup' the other snapshot (a damaged one may have been newer), 'journal' the
    * snapshot without the moves its journal held. Null when nothing was lost.
@@ -190,7 +191,7 @@ export interface SlotRead {
   damaged: boolean;
   /** A run saved by an older version that cannot be carried on. */
   stale: { depth: number; heroClass: World['heroes'][number]['heroClass'] } | null;
-  /** The highest generation seen, readable or not: what is written next goes above it. */
+  /** Write cursor: at least the highest generation seen, with the next write on the side opposite the usable snapshot. */
   gen: number;
   /** Actions played from the journal. */
   replayed: number;
@@ -274,7 +275,14 @@ export function readSlot(s: StorageLike, key: string): SlotRead {
       for (const candidate of ofThisSnapshot) {
         // (A play changes the world: each try is on the snapshot read afresh.)
         const again = used === null && candidate === ofThisSnapshot[0] ? best.save : (decodeSnapshot(best.raw) as { ok: true; save: SoloSave }).save;
-        played = replay(again, candidate);
+        if (again !== best.save) upgrade(again);
+        try {
+          played = replay(again, candidate);
+        } catch {
+          // A journal can be intact but use an action shape no longer understood by the core.
+          // Never reuse a partially replayed world: the next attempt starts at the snapshot.
+          played = null;
+        }
         if (played) {
           used = candidate;
           world = again.world;
@@ -289,6 +297,7 @@ export function readSlot(s: StorageLike, key: string): SlotRead {
         out.recovered = 'journal';
         const again = decodeSnapshot(best.raw);
         if (again.ok) {
+          upgrade(again.save);
           world = again.save.world;
           check = again.save.check ?? null;
         }
@@ -297,7 +306,10 @@ export function readSlot(s: StorageLike, key: string): SlotRead {
       }
     }
   }
-  out.run = { world, check, version: SAVE_VERSION };
+  // A damaged twin may have left its generation in a journal. Repair that side,
+  // not the only copy that survived, even if the repair itself is interrupted.
+  out.gen += (out.gen - best.gen) % 2;
+  out.run = { world, check, version: SAVE_VERSION, gen: best.gen };
   return out;
 }
 
@@ -467,7 +479,11 @@ function furtherOn(mirrored: SlotRead, device: SlotRead): boolean {
   if (!mirrored.run) return false;
   if (!device.run) return true;
   if (identity(mirrored) !== identity(device)) return mirrored.at > device.at;
-  return mirrored.gen !== device.gen ? mirrored.gen > device.gen : mirrored.run.world.turn > device.run.world.turn;
+  // Only compare generations actually recovered. A corrupt snapshot's journal
+  // can name a higher generation than either of the two readable copies.
+  if (mirrored.run.gen !== device.run.gen) return mirrored.run.gen > device.run.gen;
+  if (mirrored.run.world.turn !== device.run.world.turn) return mirrored.run.world.turn > device.run.world.turn;
+  return (mirrored.run.check?.meta.seq ?? 0) > (device.run.check?.meta.seq ?? 0);
 }
 
 /**
@@ -481,13 +497,17 @@ export async function hydrate(s: StorageLike, key: string, timeoutMs = 2500): Pr
     const names = runKeys(key);
     const copy = await Promise.race([mirror.read(names), new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs))]);
     if (!copy || Object.keys(copy).length === 0) return 'local';
-    if (!furtherOn(readSlot(recordStorage(copy), key), readSlot(s, key))) return 'local';
-    // (Every key the mirror has: the twin snapshots and the journals sort themselves out by generation when read.)
-    for (const name of names) {
-      const value = copy[name];
-      if (value !== undefined) putWithRoom(s, name, value);
-    }
-    return 'mirror';
+    const source = readSlot(recordStorage(copy), key);
+    const device = readSlot(s, key);
+    if (!source.run || !furtherOn(source, device)) return 'local';
+    // Install a single verified checkpoint, never a mixture of two sets of
+    // snapshots and journals. A previous run's generation can be higher than
+    // the new one's, and a quota failure must leave the playable copy alone.
+    let gen = Math.max(source.gen, device.gen) + 1;
+    if (device.run && (gen - device.run.gen) % 2 === 0) gen++;
+    const target = gen % 2 === 0 ? key : twinKey(key);
+    const text = encodeSnapshot(source.run.world, source.run.check, gen, source.at);
+    return putWithRoom(s, target, text) && read(s, target) === text ? 'mirror' : 'local';
   } catch {
     return 'local';
   }
@@ -537,9 +557,9 @@ export class SlotKeeper {
     this.gen = gen;
   }
 
-  /** The journal holds moves the last snapshot does not. */
+  /** The journal has moves, or a full snapshot is still owed after a failed write. */
   get pending(): boolean {
-    return this.actions.length > 0;
+    return this.actions.length > 0 || this.stuck > 0;
   }
 
   /** Writes the whole run as a new snapshot, to the twin that does not hold the last one. False if it could not be kept at all. */
@@ -550,19 +570,13 @@ export class SlotKeeper {
     const copy = check ? { meta: { ...check.meta }, log: [...check.log] } : null;
     const text = encodeSnapshot(world, copy, gen, now);
     const target = gen % 2 === 0 ? this.key : twinKey(this.key);
-    let ok = this.write(target, text);
+    const ok = this.write(target, text);
     const kept = this.mirrored(target, text);
-    if (!ok) {
-      // The last resort: the older snapshot's own place is freed (the newest stays whole), then the write is tried again.
-      try {
-        this.s.removeItem(target);
-      } catch {
-        // Stays.
-      }
-      ok = this.write(target, text);
-    }
     if (!ok && !kept) {
-      this.stuck = 20;
+      // This snapshot may include an unjournalled change (e.g. a level
+      // transition). Do not append later moves to the previous baseline.
+      this.based = false;
+      this.stuck = 21;
       return false;
     }
     this.stuck = 0;
@@ -592,7 +606,10 @@ export class SlotKeeper {
 
   /** The world took an action: it goes to the journal (a few hundred bytes), or to a new snapshot when the journal is full. */
   note(action: Action, world: World, check: SavedCheck | null): boolean {
-    if (!this.based || this.actions.length >= JOURNAL_MAX) return this.snapshot(world, check);
+    if (!this.based || this.actions.length >= JOURNAL_MAX) {
+      if (this.stuck > 0 && --this.stuck > 0) return false;
+      return this.snapshot(world, check);
+    }
     const started = typeof performance !== 'undefined' ? performance.now() : 0;
     this.actions.push(action);
     this.lastFp = fingerprint(world);
@@ -600,18 +617,13 @@ export class SlotKeeper {
     const ok = this.writeJournal(check);
     this.lastWriteMs = typeof performance !== 'undefined' ? performance.now() - started : 0;
     // A journal that cannot be written is made up for by a snapshot, which may fit where a few more bytes did not.
-    if (ok) return true;
-    if (this.stuck > 0) {
-      this.stuck--;
-      return false;
-    }
-    return this.snapshot(world, check);
+    return ok || this.snapshot(world, check);
   }
 
   /** The server took moves (or the standing changed without the world): the journal says how far. */
   ack(world: World, check: SavedCheck | null): boolean {
-    if (!this.based) return this.snapshot(world, check);
-    return this.writeJournal(check) || (this.stuck > 0 ? false : this.snapshot(world, check));
+    if (!this.based) return this.stuck === 0 && this.snapshot(world, check);
+    return this.writeJournal(check) || this.snapshot(world, check);
   }
 
   private writeJournal(check: SavedCheck | null): boolean {
@@ -634,6 +646,7 @@ export class SlotKeeper {
     forgetSlot(this.s, this.key, this.mirror);
     this.actions = [];
     this.based = false;
+    this.stuck = 0;
   }
 }
 

@@ -21,6 +21,15 @@ export interface HeldKey {
   striding: boolean;
 }
 
+/** Releasing a key, losing focus and opening a window all end the same stride.
+ * The room may not have acknowledged it yet. Return whether to cancel it there. */
+export function releaseKey(held: HeldKey): boolean {
+  const stride = held.striding;
+  held.striding = false;
+  held.code = '';
+  return stride;
+}
+
 /**
  * The hero's health, and where: a drop in it, on the same floor, is damage taken. (A shield that wears off is not
  * damage, so it is not counted; a blow that is soaked up still comes as an `attack` or `hurt` effect.)
@@ -47,13 +56,13 @@ export function tookDamage(before: Vitals | null, now: Vitals): boolean {
 export function interruptWalk(walk: Walking, held: HeldKey, except: string | null = null): boolean {
   const chase = walk.chase !== null && walk.chase !== except;
   const busy = walk.queue.length > 0 || chase || walk.stairs !== null || walk.pickup || walk.resting || walk.open !== null ||
-    held.code !== '';
+    held.code !== '' || held.striding;
   walk.queue = [];
   if (chase) walk.chase = null;
   walk.stairs = null;
   walk.pickup = false;
   walk.resting = false;
   walk.open = null;
-  held.code = '';
+  releaseKey(held);
   return busy;
 }

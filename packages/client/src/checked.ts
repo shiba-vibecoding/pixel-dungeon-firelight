@@ -346,8 +346,9 @@ export function runApi(server: string, identity: () => Identity, development: bo
   const post = async <T>(path: string, body: Record<string, unknown>, keepalive = false): Promise<T | Trouble> => {
     const text = JSON.stringify({ ...identity(), rules: RULES_VERSION, ...body });
     // A line gone half open answers nothing and fails nothing: without a limit, the one request on it would hold up every one after it
-    // (the moves of a run are sent one request at a time). A keepalive request outlives the page and is left to the browser.
-    const limit = !keepalive && typeof AbortController !== 'undefined' ? new AbortController() : null;
+    // (the moves of a run are sent one request at a time). A keepalive may outlive
+    // the page, but when the player returns to this page it must time out too.
+    const limit = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = limit ? setTimeout(() => limit.abort(), REQUEST_TIMEOUT_MS) : 0;
     try {
       let response: Response;
@@ -356,7 +357,7 @@ export function runApi(server: string, identity: () => Identity, development: bo
       } catch (error) {
         // A page that is going: a keepalive request refused outright (no fetch for it, a body too big) goes as a beacon, which the browser
         // sends after the page is gone (plain text, so that it needs no preflight; the server reads the body as JSON all the same).
-        if (keepalive && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function' && typeof Blob !== 'undefined') {
+        if (keepalive && !limit?.signal.aborted && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function' && typeof Blob !== 'undefined') {
           navigator.sendBeacon(`${base}${path}`, new Blob([text], { type: 'text/plain' }));
         }
         throw error;

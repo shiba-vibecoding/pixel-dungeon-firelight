@@ -340,6 +340,13 @@ export class CamControl {
     if (this.fingers.has(id)) this.release(id, 0, false);
   }
 
+  /** Telegram can suspend a WebView mid-pinch without either pointer ever coming up. */
+  cancelTouches(): void {
+    for (const id of this.fingers.keys()) this.pointerCancel(id);
+    this.fling = null;
+    this.samples = [];
+  }
+
   private release(id: number, t: number, ended: boolean): Tap | null {
     const at = this.fingers.get(id)!;
     this.fingers.delete(id);

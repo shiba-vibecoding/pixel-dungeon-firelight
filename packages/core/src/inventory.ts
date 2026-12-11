@@ -4,7 +4,7 @@ import {
   BACKPACK_SIZE, beckon, createMob, heroSpeed, isShopkeeper, statsOf, type Hero, heroRangedSkill, isAlive, maxExp, type Mob, mobStats, STARVING, type SubClass,
   SUBCLASSES,
 } from './actors';
-import { ballistica, randomRespawnCell } from './ai';
+import { ballistica, randomTeleportCell } from './ai';
 import { attack, charArmor, CRIPPLE_TURNS, earnExp, hurt } from './combat';
 import { fearless, TERROR_TURNS } from './enchant';
 import { conjureImages } from './allies';
@@ -417,7 +417,7 @@ export function performInventory(ctx: Ctx, hero: Hero, action: InventoryAction):
       let undressing = 0;
       // Boomerang.cast: thrown from the hand, it circles back into the hand (circleBack: `spend(-TIME_TO_EQUIP)`).
       const returning = isWornRef(action.item) && thrown.qty === 1 && thrown.kind === 'missile.boomerang';
-      if (isWornRef(action.item) && thrown.qty === 1) {
+      if (isWornRef(action.item) && thrown.qty === 1 && !returning) {
         undressing = timeToUnequip(hero, action.item);
         hero.items.push(unwear(hero, action.item));
         index = hero.items.length - 1;
@@ -425,11 +425,6 @@ export function performInventory(ctx: Ctx, hero: Hero, action: InventoryAction):
       // Shuriken fly twice as fast as anything else (Shuriken.DLY).
       const delay = itemDef(thrown.kind).category === 'missile' ? missileStats(thrown).delay : 1;
       throwItem(ctx, hero, thrown, index, action.target);
-      if (returning) {
-        hero.items.splice(hero.items.indexOf(thrown), 1);
-        hero.weapon = thrown;
-        undressing -= TIME_TO_EQUIP;
-      }
       return undressing + TIME_TO_THROW * delay;
     }
     case 'zap':
@@ -443,6 +438,7 @@ export function performInventory(ctx: Ctx, hero: Hero, action: InventoryAction):
       hero.gold -= price;
       collect(hero, item);
       if (heap.items.length === 0) ctx.floor.heaps.splice(ctx.floor.heaps.indexOf(heap), 1);
+      else heap.kind = 'heap'; // Anything beneath the one ware in an older save is not for sale.
       ctx.effects.push({ type: 'bought', hero: hero.id, item, price });
       return TIME_TO_PICK_UP;
     }
@@ -467,7 +463,7 @@ function dropFromPack(ctx: Ctx, hero: Hero, index: number): number {
   if (changed) {
     ctx.level.wells.splice(well, 1);
     ctx.level.map[hero.pos] = T.EMPTY_WELL;
-    dropItem(ctx.floor, hero.pos, changed);
+    dropItem(ctx, hero.pos, changed);
     ctx.effects.push({ type: 'transmuted', hero: hero.id, from: item, to: changed });
     return TIME_TO_DROP;
   }
@@ -477,7 +473,7 @@ function dropFromPack(ctx: Ctx, hero: Hero, index: number): number {
     item.volume = DEW_VIAL_VOLUME;
     ctx.level.wells.splice(healing, 1);
     ctx.level.map[hero.pos] = T.EMPTY_WELL;
-    dropItem(ctx.floor, hero.pos, item);
+    dropItem(ctx, hero.pos, item);
     ctx.effects.push({ type: 'dewCollected', hero: hero.id, full: true });
     return TIME_TO_DROP;
   }
@@ -487,7 +483,7 @@ function dropFromPack(ctx: Ctx, hero: Hero, index: number): number {
     identify(ctx.world, item);
     ctx.level.wells.splice(awareness, 1);
     ctx.level.map[hero.pos] = T.EMPTY_WELL;
-    dropItem(ctx.floor, hero.pos, item);
+    dropItem(ctx, hero.pos, item);
     ctx.effects.push({ type: 'revealed', hero: hero.id, item });
     return TIME_TO_DROP;
   }
@@ -516,7 +512,7 @@ function unwear(hero: Hero, slot: WornRef): Item {
 /** EquipableItem.doUnequip with `collect`: what was worn goes into the pack, or, with no room there, down at the hero's feet. */
 function takeOff(ctx: Ctx, hero: Hero, slot: WornRef): Item {
   const worn = unwear(hero, slot);
-  if (!collect(hero, worn)) dropItem(ctx.floor, hero.pos, worn);
+  if (!collect(hero, worn)) dropItem(ctx, hero.pos, worn);
   ctx.effects.push({ type: 'dropped', hero: hero.id, item: worn });
   return worn;
 }
@@ -535,7 +531,7 @@ export function shopkeeperBeside(world: World, hero: Hero): boolean {
  */
 function seedLands(ctx: Ctx, hero: Hero, kind: ItemKind, cell: number): void {
   if (ctx.level.map[cell] === T.ALCHEMY) {
-    dropItem(ctx.floor, cell, createItem(kind));
+    dropItem(ctx, cell, createItem(kind));
     brew(ctx, cell, hero);
   } else if (hasFlag(ctx.level.map[cell]!, F.PIT)) {
     landItem(ctx, cell, createItem(kind));
@@ -784,7 +780,11 @@ function openHeap(ctx: Ctx, hero: Hero, heap: Heap): boolean {
 
 function pickUp(ctx: Ctx, hero: Hero): void {
   const heap = ctx.floor.heaps.find((h) => h.pos === hero.pos)!;
-  if (!openHeap(ctx, hero, heap)) return;
+  if (openHeap(ctx, hero, heap)) collectHeap(ctx, hero, heap);
+}
+
+/** Dew, quest items and the Amulet work the same from the floor and at the tip of a wand of reach. */
+export function collectHeap(ctx: Ctx, hero: Hero, heap: Heap): void {
   const left: Item[] = [];
   for (const item of heap.items) {
     if (item.kind === 'dew') {
@@ -1149,7 +1149,7 @@ function use(ctx: Ctx, hero: Hero, index: number, target: Item | undefined): voi
       break;
     case 'scroll.teleportation': {
       const fov = heroView(world, hero);
-      const pos = randomRespawnCell(ctx.rng, world, ctx.level, (cell) => !fov[cell]);
+      const pos = randomTeleportCell(ctx, hero.pos, (cell) => !fov[cell]);
       if (pos !== -1 && !charAt(world, hero.depth, pos)) {
         const from = hero.pos;
         hero.pos = pos;

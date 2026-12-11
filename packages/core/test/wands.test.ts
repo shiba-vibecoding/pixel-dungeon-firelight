@@ -145,6 +145,26 @@ describe('wands', () => {
     expect(rat.pos).not.toBe(line[2]);
   });
 
+  it('reach drinks dew, rouses enemies for a rotberry and offers the Amulet ending like a normal pickup', () => {
+    const world = pacify(createWorld(4));
+    const hero = addHero(world, { id: 'p', name: 'P', heroClass: 'mage' });
+    hero.items = [createItem('wand.reach')];
+    hero.hp = hero.ht - 3;
+    const cell = hero.pos + 1;
+    levelAt(world, 1).map[cell] = T.EMPTY;
+    const floor = floorAt(world, 1);
+    floor.heaps = [{ kind: 'heap', pos: cell, items: [createItem('dew'), createItem('seed.rotberry'), createItem('quest.amulet')] }];
+    const result = act(world, 'p', { type: 'zap', item: 0, target: cell });
+    const effects = result.ok ? result.effects : [];
+    expect(hero.hp).toBe(hero.ht - 2);
+    expect(hero.items.map((item) => item.kind)).toEqual(['wand.reach', 'seed.rotberry', 'quest.amulet']);
+    expect(effects).toContainEqual({ type: 'scroll', hero: hero.id, kind: 'challenge', count: 0 });
+    expect(effects).toContainEqual({ type: 'amulet', hero: hero.id, first: true });
+    expect(world.amuletTaken).toBe(true);
+    expect(floor.heaps).toHaveLength(0);
+    expect(act(world, 'p', { type: 'endGame' }).ok).toBe(true);
+  });
+
   it('flock raises a wall of sheep, which fades away', () => {
     const { world, effects } = zapped('wand.flock', 1);
     const sheep = floorAt(world, 1).mobs.filter((m) => m.kind === 'sheep');

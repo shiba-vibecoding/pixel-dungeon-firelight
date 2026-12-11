@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { addHero, createWorld, exploredCells, findPath, floorAt, heroById, levelAt, LENGTH, T } from '@pd/core';
-import { firstDanger, gasCells, gasKindAt, stepDanger } from '../src/mistap';
+import { cloudBlocksStep, firstDanger, gasCells, gasKindAt, stepDanger } from '../src/mistap';
 import { forgetSight } from '../src/sight';
 
 /** A new run, the hero at the stairs, and a cell beside them to put things on. */
@@ -15,6 +15,20 @@ function setup() {
 }
 
 beforeEach(() => forgetSight());
+
+it('rechecks a queued step after diffusion and immunity expiry, but still lets the hero escape', () => {
+  const { world, hero, beside } = setup();
+  const floor = floorAt(world, hero.depth);
+  expect(firstDanger(world, hero, [beside])).toBeNull();
+  floor.gas = { toxic: [[beside, 2]] };
+  hero.gasImmune = 1;
+  expect(cloudBlocksStep(world, hero, beside, true)).toBe(false);
+  hero.gasImmune = 0;
+  expect(cloudBlocksStep(world, hero, beside, true)).toBe(true);
+  expect(cloudBlocksStep(world, hero, beside, false)).toBe(false);
+  floor.gas.toxic!.push([hero.pos, 1]);
+  expect(cloudBlocksStep(world, hero, beside, true)).toBe(false);
+});
 
 describe('mis-tap protection: what a step would be', () => {
   it('a known trap is no danger to ask about: the owner likes stepping on them', () => {

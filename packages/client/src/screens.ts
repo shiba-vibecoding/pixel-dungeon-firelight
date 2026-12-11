@@ -966,6 +966,7 @@ const CONTROLS: ReadonlyArray<{ sprite?: string; item?: number; w: number; h: nu
   { sprite: 'tool-search', w: 12, h: 12, line: 4 },
   { sprite: 'tool-wait', w: 12, h: 12, line: 5 },
   { sprite: 'tool-info', w: 8, h: 12, line: 6 },
+  { sprite: 'map-all', w: 12, h: 12 },
   { sprite: 'menu', w: 6, h: 5 },
 ];
 /** The rest of the help text: tips rather than controls. */
@@ -986,7 +987,7 @@ export function showHelp(onClose: () => void): void {
         glyph.style.setProperty('--w', String(control.w));
         glyph.style.setProperty('--h', String(control.h));
       }
-      const text = control.line === undefined ? t.helpHud : t.helpText[control.line] ?? '';
+      const text = control.sprite === 'map-all' ? t.input.path.help : control.line === undefined ? t.helpHud : t.helpText[control.line] ?? '';
       return el('li', { className: 'pd-tip' }, el('span', { className: 'pd-tip-ico' }, glyph), info(text));
     }),
   );

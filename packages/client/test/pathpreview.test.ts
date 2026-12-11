@@ -1,6 +1,7 @@
 import { createWorld, F, hasFlag, HEIGHT, LENGTH, levelAt, T, WIDTH } from '@pd/core';
 import { describe, expect, it } from 'vitest';
 import { type HeldKey, interruptWalk, type Walking } from '../src/interrupt';
+import { landmark, landmarkRoute, sameRoute } from '../src/waypoint';
 import { FAR_STEPS, needsConfirm, PathPreview, planRoute, type RouteOptions, stopForTap, underway, verdict } from '../src/pathpreview';
 
 /*
@@ -79,6 +80,59 @@ function arena(): { level: ReturnType<typeof levelAt>; options: RouteOptions } {
   return { level, options };
 }
 const cellAt = (x: number, y: number): number => x + y * WIDTH;
+
+describe('the stair shortcut on the whole map', () => {
+  function corridor() {
+    const { level } = arena();
+    const known = new Array<boolean>(LENGTH).fill(false);
+    level.entrance = cellAt(4, 20);
+    level.exit = cellAt(16, 20);
+    level.map[level.entrance] = T.ENTRANCE;
+    level.map[level.exit] = T.EXIT;
+    return { level, known };
+  }
+  it('only offers discovered stairs, prioritising the way home with the Amulet', () => {
+    const { level, known } = corridor();
+    const pos = cellAt(5, 20);
+    expect(landmark(level, known, pos, false)).toBeNull();
+    known[level.entrance] = true;
+    expect(landmark(level, known, level.entrance, false)).toBeNull();
+    expect(landmark(level, known, pos, false)).toBe('entrance');
+    known[level.exit] = true;
+    expect(landmark(level, known, pos, false)).toBe('exit');
+    expect(landmark(level, known, pos, true)).toBe('entrance');
+    level.map[level.exit] = T.LOCKED_EXIT;
+    level.map[level.entrance] = T.WALL;
+    expect(landmark(level, known, pos, false)).toBeNull();
+    level.map[level.exit] = T.UNLOCKED_EXIT;
+    expect(landmark(level, known, pos, false)).toBe('exit');
+  });
+  it('no detours through fog, traps, gas, occupied stairs or chasms', () => {
+    const { level, known } = corridor();
+    const path = (blocked: number[] = [], gas: number[] = []) =>
+      landmarkRoute(level, known, level.entrance, 'exit', new Set(blocked), new Set(gas));
+    known[level.exit] = true;
+    expect(path()).toEqual([]);
+    known.fill(true);
+    expect(path()).toHaveLength(12);
+    expect(path([level.exit])).toEqual([]);
+    expect(path([], [level.exit])).toEqual([]);
+    expect(path([], [cellAt(8, 20)])).toEqual([]);
+    for (const tile of [T.CHASM, T.TOXIC_TRAP, T.LOCKED_DOOR]) {
+      level.map[cellAt(9, 20)] = tile;
+      expect(path()).toEqual([]);
+    }
+  });
+  it('a change of route or floor invalidates consent', () => {
+    const preview = new PathPreview();
+    preview.show(7, [5, 6, 7], 4, 1, 0, 'exit');
+    expect(sameRoute(preview.path, [5, 6, 7])).toBe(true);
+    expect(sameRoute(preview.path, [5, 54, 7])).toBe(false);
+    expect(preview.stale(4, 2)).toBe(true);
+    expect(preview.landmark).toBeNull();
+    expect(sameRoute(preview.path, [])).toBe(false);
+  });
+});
 
 describe('the route of a tap in a fight', () => {
   it('the arena is walkable as built', () => {

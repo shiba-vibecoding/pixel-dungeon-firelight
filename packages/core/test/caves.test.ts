@@ -75,6 +75,22 @@ describe('the caves', () => {
 });
 
 describe("DM-300's caves", () => {
+  it('starts the fight even when the only valid spawn is visible', () => {
+    const world = at(15);
+    const hero = heroById(world, 'p')!;
+    const level = levelAt(world, 15);
+    const door = level.arenaDoor!;
+    // Simulate all the out-of-sight cells being blocked.
+    level.map.fill(T.WALL);
+    level.map[door] = T.OPEN_DOOR;
+    level.map[door + WIDTH] = level.map[door + WIDTH * 2] = T.EMPTY;
+    hero.pos = door;
+    hero.ht = hero.hp = 500;
+    expect(act(world, 'p', { type: 'move', to: door + WIDTH }).ok).toBe(true);
+    expect(floorAt(world, 15).mobs.some((mob) => mob.kind === 'dm300')).toBe(true);
+    expect(level.map[door]).toBe(T.WALL);
+  });
+
   it('DM-300 starts up when someone steps into the cave, and the door closes behind', () => {
     const world = at(15);
     const hero = heroById(world, 'p')!;

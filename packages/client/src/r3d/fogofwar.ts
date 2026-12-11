@@ -73,8 +73,6 @@ export class Fog {
   private readonly dark = new Float32Array(LENGTH).fill(1);
   private readonly target = new Float32Array(LENGTH).fill(1);
   private readonly bytes = new Uint8Array(LENGTH * 4);
-  /** The baked light of the fixed fires, one rgb byte triple a cell. */
-  private readonly pools = new Uint8Array(LENGTH * 3);
   private easing = false;
 
   constructor() {
@@ -88,29 +86,28 @@ export class Fog {
 
   /** A new turn's sight: where each cell is headed. `snap`: a new floor, no easing. */
   set(visible: readonly boolean[], explored: readonly boolean[], snap: boolean): void {
-    for (let i = 0; i < LENGTH; i++) this.target[i] = visible[i] ? 0 : explored[i] ? FOG_REMEMBERED : 1;
-    if (snap) {
-      this.dark.set(this.target);
-      this.write();
-    } else this.easing = true;
+    let moving = false;
+    for (let i = 0; i < LENGTH; i++) {
+      this.target[i] = visible[i] ? 0 : explored[i] ? FOG_REMEMBERED : 1;
+      if (this.dark[i] === this.target[i]) continue;
+      moving = true;
+      if (snap) {
+        this.dark[i] = this.target[i]!;
+        this.bytes[i * 4] = Math.round(this.dark[i]! * 255);
+      }
+    }
+    this.easing = !snap && moving;
+    if (snap && moving) this.texture.needsUpdate = true;
   }
 
   /** The baked light of the level's fixed fires (lightrig.ts bakePools): rgb bytes, one triple a cell. */
   setPools(rgb: Uint8Array): void {
-    this.pools.set(rgb);
-    this.write();
-  }
-
-  private write(): void {
-    const bytes = this.bytes;
-    const pools = this.pools;
     for (let i = 0; i < LENGTH; i++) {
       const o = i * 4;
       const p = i * 3;
-      bytes[o] = Math.round(this.dark[i]! * 255);
-      bytes[o + 1] = pools[p]!;
-      bytes[o + 2] = pools[p + 1]!;
-      bytes[o + 3] = pools[p + 2]!;
+      this.bytes[o + 1] = rgb[p]!;
+      this.bytes[o + 2] = rgb[p + 1]!;
+      this.bytes[o + 3] = rgb[p + 2]!;
     }
     this.texture.needsUpdate = true;
   }
@@ -122,6 +119,7 @@ export class Fog {
     const reveal = 1 - Math.exp(-d / FOG_REVEAL_MS);
     const forget = 1 - Math.exp(-d / FOG_FORGET_MS);
     let moving = false;
+    let changed = false;
     for (let i = 0; i < LENGTH; i++) {
       const goal = this.target[i]!;
       const now = this.dark[i]!;
@@ -129,9 +127,15 @@ export class Fog {
       const next = now + (goal - now) * (goal < now ? reveal : forget);
       this.dark[i] = Math.abs(next - goal) < 0.004 ? goal : next;
       if (this.dark[i] !== goal) moving = true;
+      // Only red changes during a fade. Keep the baked lamps in GBA intact.
+      const shade = Math.round(this.dark[i]! * 255);
+      if (this.bytes[i * 4] !== shade) {
+        this.bytes[i * 4] = shade;
+        changed = true;
+      }
     }
-    if (!moving) this.easing = false;
-    this.write();
+    this.easing = moving;
+    if (changed) this.texture.needsUpdate = true;
     return moving;
   }
 

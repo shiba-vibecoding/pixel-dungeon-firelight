@@ -282,6 +282,17 @@ describe('damage', () => {
     expect(read.run!.world.turn).toBe(world.turn - 1);
   });
 
+  it('survives a journal containing an action that can no longer be played', () => {
+    const { storage, world } = slot();
+    const newest = [...journalKeys].sort((x, y) => storage.getItem(y)!.length - storage.getItem(x)!.length)[0]!;
+    forge(storage, newest, (body) => {
+      (body.a as unknown[])[2] = null;
+    });
+    const read = readSlot(storage, KEY);
+    expect(read.recovered).toBe('journal');
+    expect(read.run!.world.turn).toBe(world.turn - 1);
+  });
+
   it('plays the snapshot alone, and says so, when no journal comes to where it said', () => {
     const { storage, world } = slot();
     for (const key of journalKeys) forge(storage, key, (body) => { body.f = 'ffffffffffffff'; });
@@ -477,8 +488,28 @@ describe('the quota', () => {
     expect(keeper.snapshot(world, null)).toBe(false);
     const writes = storage.writes;
     for (let i = 0; i < 20; i++) expect(keeper.note(play(world)!, world, null)).toBe(false);
-    // One refused snapshot in the first turn, then the pause: few writes, not three a turn.
-    expect(storage.writes - writes).toBeLessThan(25 * 2);
+    // The failed snapshot above should pause the next 20 attempts.
+    expect(storage.writes - writes).toBe(0);
+    expect(keeper.pending).toBe(true);
+    storage.fault = null;
+    expect(keeper.note(play(world)!, world, null)).toBe(true);
+    expect(sameWorld(readSlot(storage, KEY).run!.world, world)).toBe(true);
+  });
+
+  it('keeps the only usable snapshot when its twin is broken and a repair fails', () => {
+    const storage = new MemStorage();
+    const keeper = new SlotKeeper(storage, KEY);
+    const world = newWorld(19);
+    keeper.snapshot(world, null);
+    const saved = viaJson(world);
+    play(world);
+    keeper.snapshot(world, null);
+    storage.data.set(KEY, 'damaged');
+    const read = readSlot(storage, KEY);
+    expect(read.recovered).toBe('backup');
+    storage.fault = () => 'quota';
+    expect(new SlotKeeper(storage, KEY, read.gen).snapshot(read.run!.world, null)).toBe(false);
+    expect(readSlot(storage, KEY).run?.world).toEqual(saved);
   });
 
   it('a budget check trims gore and caches above the budget, and leaves the saves', () => {
@@ -606,6 +637,48 @@ describe('the mirror', () => {
       expect(await hydrate(oldStorage, KEY)).toBe('mirror');
       expect(readSlot(oldStorage, KEY).run!.world.run.seed).toBe(fresh.run.seed);
       expect(mirrorOnly.size).toBeGreaterThan(0);
+    });
+  });
+
+  it('does not give a broken snapshot priority just because its journal is newer', async () => {
+    await withMirror(async (mirror) => {
+      const world = newWorld(26);
+      const storage = new MemStorage();
+      const keeper = new SlotKeeper(storage, KEY);
+      keeper.snapshot(world, null);
+      for (let i = 0; i < 10; i++) keeper.note(play(world)!, world, null);
+      const intact = storage.clone();
+      keeper.snapshot(world, null);
+      mirror.data.set(KEY, 'torn');
+      expect(await hydrate(intact, KEY)).toBe('local');
+      expect(sameWorld(readSlot(intact, KEY).run!.world, world)).toBe(true);
+      // And the other way round: the damaged device must not outrank a whole copy.
+      storage.data.set(KEY, 'torn');
+      mirror.data.clear();
+      for (const [k, v] of intact.data) mirror.data.set(k, v);
+      expect(await hydrate(storage, KEY)).toBe('mirror');
+      expect(sameWorld(readSlot(storage, KEY).run!.world, world)).toBe(true);
+    });
+  });
+
+  it('imports a newer run as a whole even when the previous run left a higher-generation twin', async () => {
+    await withMirror(async (mirror) => {
+      const storage = new MemStorage();
+      const keeper = new SlotKeeper(storage, KEY, 0, () => 1000);
+      const old = newWorld(27);
+      keeper.snapshot(old, null);
+      keeper.snapshot(old, null);
+      mirror.data.clear();
+      const fresh = newWorld(28);
+      const newer = new SlotKeeper(new MemStorage(), KEY, 0, () => 2000);
+      newer.snapshot(fresh, null);
+      newer.note(play(fresh)!, fresh, null);
+      const full = storage.clone();
+      full.fault = () => 'quota';
+      expect(await hydrate(full, KEY)).toBe('local');
+      expect(sameWorld(readSlot(full, KEY).run!.world, old)).toBe(true);
+      expect(await hydrate(storage, KEY)).toBe('mirror');
+      expect(sameWorld(readSlot(storage, KEY).run!.world, fresh)).toBe(true);
     });
   });
 

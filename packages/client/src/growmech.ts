@@ -6,6 +6,7 @@ import { strengthEffects } from './growth';
 import { hungerReport } from './hungerinfo';
 import { brewOdds } from './brewodds';
 import { lang, locale, t } from './i18n';
+import { plural } from './i18n-util';
 import { G } from './i18n-grow';
 import { KEYS, keysHeld, restInfo, searchInfo, shopInfo, SHOP_DEPTHS, trapInfo, type TrapColour, WELLS } from './mechinfo';
 import { button, show, windowOf } from './screens';
@@ -18,6 +19,14 @@ import { button, show, windowOf } from './screens';
 
 const T = (ru: string, en: string): string => (lang === 'ru' ? ru : en);
 const num = (x: number, digits = 0): string => x.toLocaleString(locale, { maximumFractionDigits: digits });
+/** Decline the number the player sees, including fractional regeneration intervals. */
+const turns = (value: number): string => {
+  const n = Math.round(value * 10) / 10;
+  const unit = lang === 'ru'
+    ? Number.isInteger(n) ? plural(n, 'ход', 'хода', 'ходов') : 'хода'
+    : n === 1 ? 'turn' : 'turns';
+  return `${num(n, 1)} ${unit}`;
+};
 const pct = (x: number): string => `${Math.round(x * 100)}%`;
 const span = (a: { min: number; max: number }): string => (a.min === a.max ? String(a.min) : `${a.min}–${a.max}`);
 
@@ -59,9 +68,9 @@ function hungerCard(world: World, hero: Hero): Card {
     state: r.state === 'fed' ? T('Сыт', 'Fed') : r.state === 'hungry' ? T('Голодны', 'Hungry') : T('Истощены', 'Starving'),
     rule: T(`голод с ${HUNGRY}, истощение с ${STARVING}`, `hungry at ${HUNGRY}, starving at ${STARVING}`),
     blocks: [rows([
-      [T('голод растёт', 'hunger grows'), T(`+${r.growth} каждые ${num(r.step, 1)} ходов`, `+${r.growth} every ${num(r.step, 1)} turns`)],
-      [r.state === 'fed' ? T('до голода', 'until hungry') : T('до истощения', 'until starving'), until === null ? T('никогда', 'never') : T(`${until} ходов`, `${until} turns`)],
-      [T('при истощении', 'while starving'), T(`−1 здоровья примерно за ${r.starveEvery} ходов`, `−1 health about every ${r.starveEvery} turns`)],
+      [T('голод растёт', 'hunger grows'), `${r.growth > 0 ? '+' : ''}${r.growth} ${T('за', 'per')} ${turns(r.step)}`],
+      [r.state === 'fed' ? T('до голода', 'until hungry') : T('до истощения', 'until starving'), until === null ? T('никогда', 'never') : turns(until)],
+      [T('при истощении', 'while starving'), `${T('−1 здоровья примерно за', '−1 health about every')} ${turns(r.starveEvery)}`],
       [T('паёк / пирожок', 'ration / pasty'), `${itemDef('food.ration').energy} / ${itemDef('food.pasty').energy}`],
     ])],
     tip: r.hiddenRing ? T('Неопознанное кольцо в этих числах не учтено.', 'An unidentified ring is not in these figures.') : T('Нажмите на значок еды у полосы голода: там то же и ещё запасы.', 'Tap the food icon by the bar: the same, and your food.'),
@@ -71,11 +80,11 @@ function hungerCard(world: World, hero: Hero): Card {
 function restCard(world: World, hero: Hero): Card {
   const r = restInfo(world, hero);
   return {
-    state: r.starving ? T('Не лечит', 'No healing') : T(`1 здоровья в ${num(r.delay, 1)} хода`, `1 health per ${num(r.delay, 1)} turns`),
-    rule: T('1 здоровья в 10 ходов; при истощении — нет', '1 health per 10 turns; none while starving'),
+    state: r.starving ? T('Не лечит', 'No healing') : `${T('+1 к здоровью за', '+1 health per')} ${turns(r.delay)}`,
+    rule: T('+1 к здоровью за 10 ходов; при истощении — нет', '+1 health per 10 turns; none while starving'),
     blocks: [rows([
       [T('не хватает', 'missing'), String(r.missing)],
-      [T('до полного здоровья', 'to full health'), r.turnsToFull === null ? T('не лечит', 'never') : T(`${r.turnsToFull} ходов`, `${r.turnsToFull} turns`)],
+      [T('до полного здоровья', 'to full health'), r.turnsToFull === null ? T('не лечит', 'never') : turns(r.turnsToFull)],
       ...(r.mending ? [[T('кольцо исцеления', 'ring of mending'), `${r.mending > 0 ? '+' : ''}${r.mending}`] as const] : []),
     ])],
     tip: r.hiddenRing ? T('Неопознанное кольцо не учтено.', 'An unidentified ring is not counted.') : T('Удерживайте песочные часы: герой отдыхает, пока не выздоровеет или не придёт враг.', 'Hold the hourglass: the hero rests until healed or a foe comes.'),
@@ -88,7 +97,7 @@ function searchCard(world: World, hero: Hero): Card {
     state: T(`Шаг находит: ${pct(r.chance)}`, `A step finds: ${pct(r.chance)}`),
     rule: T('2 хода, все тайники в 2 клетках на виду', '2 turns, every secret within 2 cells in view'),
     blocks: [rows([
-      [T('поиск', 'search'), T(`${r.turns} хода · ${r.radius} клетки`, `${r.turns} turns · ${r.radius} cells`)],
+      [T('поиск', 'search'), `${turns(r.turns)} · ${r.radius} ${T(plural(r.radius, 'клетка', 'клетки', 'клеток'), r.radius === 1 ? 'cell' : 'cells')}`],
       [T('каждый шаг рядом', 'each step beside it'), pct(r.chance)],
       [T('внимательность растёт до', 'the eye grows until'), T(`${r.capLevel}-го уровня (${pct(r.chanceAtCap)})`, `level ${r.capLevel} (${pct(r.chanceAtCap)})`)],
       [T('ваш уровень', 'your level'), String(r.lvl)],
@@ -103,9 +112,9 @@ function trapsCard(world: World, hero: Hero): Card {
     const bits: string[] = [];
     if (trap.volume !== undefined) bits.push(T(`облако ${trap.volume}`, `cloud of ${trap.volume}`));
     if (trap.breath) bits.push(T(`${span(trap.breath)} урона за вдох`, `${span(trap.breath)} damage a breath`));
-    if (trap.paralysis) bits.push(T(`${trap.paralysis} ходов без движения`, `${trap.paralysis} turns still`));
-    if (trap.burning) bits.push(T(`горение ${trap.burning.turns} ходов, ${span(trap.burning.perTurn)} в ход`, `burning ${trap.burning.turns} turns, ${span(trap.burning.perTurn)} a turn`));
-    if (trap.poison) bits.push(T(`яд ${trap.poison.turns} ходов`, `poison ${trap.poison.turns} turns`));
+    if (trap.paralysis) bits.push(`${T('паралич на', 'paralysed for')} ${turns(trap.paralysis)}`);
+    if (trap.burning) bits.push(`${T('горение', 'burning for')} ${turns(trap.burning.turns)}, ${span(trap.burning.perTurn)} ${T('в ход', 'per turn')}`);
+    if (trap.poison) bits.push(`${T('яд на', 'poisoned for')} ${turns(trap.poison.turns)}`);
     if (trap.bolt) bits.push(T(`молния ${span(trap.bolt)} сейчас`, `bolt ${span(trap.bolt)} now`));
     if (trap.grip) bits.push(T(`${span(trap.grip.damage)} урона (броня ${trap.grip.armour})`, `${span(trap.grip.damage)} damage (armour ${trap.grip.armour})`));
     if (trap.summon) bits.push(T('1–3 монстра', '1–3 monsters'));

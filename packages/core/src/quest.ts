@@ -90,7 +90,7 @@ export function questKill(ctx: Ctx, mob: Mob): void {
   }
   if (errandOf(quest) !== 'rose') return;
   if (ctx.rng.int(quest.killsLeft) === 0) {
-    dropItem(ctx.floor, mob.pos, createItem('quest.rose'));
+    dropItem(ctx, mob.pos, createItem('quest.rose'));
     quest.dropped = true;
   } else {
     quest.killsLeft--;
@@ -161,7 +161,7 @@ export function rewardFromGhost(ctx: Ctx, hero: Hero, choice: 'weapon' | 'armor'
   if (errandOf(quest) !== 'curse') hero.items.splice(tokenOf(quest, hero), 1);
   const item = quest[choice];
   // WndSadGhost: what will not go into the pack is dropped where the hero stands (Level.drop).
-  if (!collect(hero, item)) dropItem(ctx.floor, hero.pos, underChallenges(ctx.world, item));
+  if (!collect(hero, item)) dropItem(ctx, hero.pos, underChallenges(ctx.world, item));
   ctx.effects.push({ type: 'pickedUp', hero: hero.id, item });
   quest.done = true;
   ctx.floor.mobs = ctx.floor.mobs.filter((mob) => mob.kind !== 'ghost');

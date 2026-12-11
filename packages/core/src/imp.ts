@@ -47,7 +47,7 @@ const tokensOf = (hero: Hero): number => hero.items.find((item) => item.kind ===
 /** Imp.Quest.process: while the errand stands, each of the imp's targets slain leaves a token. */
 export function impQuestKill(ctx: Ctx, mob: Mob): void {
   const quest = ctx.world.impQuest;
-  if (quest?.given && !quest.done && baseKind(mob.kind) === quest.prey) dropItem(ctx.floor, mob.pos, createItem('quest.token'));
+  if (quest?.given && !quest.done && baseKind(mob.kind) === quest.prey) dropItem(ctx, mob.pos, createItem('quest.token'));
 }
 
 /** Talking to the imp: the errand, a reminder, or the ring on offer. */
@@ -78,7 +78,7 @@ export function ringFromImp(ctx: Ctx, hero: Hero): void {
   const ring = quest.reward;
   // The imp tells what it is (WndImp.takeReward identifies the ring).
   identify(ctx.world, ring);
-  if (!collect(hero, ring)) dropItem(ctx.floor, hero.pos, ring);
+  if (!collect(hero, ring)) dropItem(ctx, hero.pos, ring);
   ctx.effects.push({ type: 'pickedUp', hero: hero.id, item: ring });
   quest.done = true;
   ctx.floor.mobs = ctx.floor.mobs.filter((mob) => mob.kind !== 'imp');

@@ -272,6 +272,68 @@ describe('the server copy', () => {
     expect(server.calls.filter((c) => c.keepalive).length).toBeLessThanOrEqual(2);
   });
 
+  it('a delayed network error cannot mark an acknowledged run offline forever', async () => {
+    const server = new FakeServer();
+    const api = server.api({ dead: false });
+    vi.spyOn(server, 'api').mockReturnValue(api);
+    const page = await played(server, 6);
+    await settle();
+    let fail!: () => void;
+    vi.spyOn(api, 'sync').mockImplementationOnce(() => new Promise((resolve) => {
+      fail = () => resolve('offline');
+    }));
+    await settle(9000);
+    leaving('hidden');
+    await settle();
+    expect(server.run!.seq).toBe(6);
+    fail();
+    await settle(9000);
+    expect(page.session.checked?.offline).toBe(false);
+    expect(eventsOf('pd-net')).toBe(0);
+    page.session.close();
+  });
+
+  it('a short keepalive behind a larger batch cannot discard the unsent tail of a long offline run', async () => {
+    const server = new FakeServer();
+    const page = await played(server, 170);
+    await settle();
+    // The device has not seen the server's receipt for its last batch.
+    server.mode = 'lost-reply';
+    for (let i = 0; i < 170; i++) turn(page);
+    await settle();
+    expect(page.session.checked?.offline).toBe(true);
+    expect(server.run!.seq).toBeGreaterThan(page.session.checked!.meta.seq + 150);
+    for (let i = 0; i < 8; i++) turn(page);
+    const last = canon(page.session.world!);
+    server.mode = 'ok';
+    leaving('hidden');
+    await settle(9000);
+    expect(eventsOf('pd-run-restored')).toBe(0);
+    expect(canon(page.session.world!)).toBe(last);
+    expect(canon(server.run!.world)).toBe(last);
+    page.session.close();
+  });
+
+  it('fast play while offline does not bypass the retry delay on every move', async () => {
+    const server = new FakeServer();
+    const page = await openPage(new MemStorage(), server);
+    await settle();
+    server.mode = 'offline';
+    for (let i = 0; i < 40; i++) turn(page);
+    await settle();
+    const calls = server.calls.length;
+    for (let i = 0; i < 10; i++) {
+      turn(page);
+      await settle(100);
+    }
+    expect(server.calls.length).toBe(calls);
+    server.mode = 'ok';
+    await settle(1200);
+    expect(page.session.checked?.offline).toBe(false);
+    expect(server.run!.seq).toBe(page.session.world!.turn);
+    page.session.close();
+  });
+
   it('puts the server\'s copy in the place of a device whose stretch the server refuses, says so, and goes on', async () => {
     const server = new FakeServer();
     const page = await played(server, 6);

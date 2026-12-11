@@ -1,5 +1,5 @@
 import { onPause, onResume, paused } from './lifecycle';
-import { MusicPlayer, planLayers, type LayerPlan, SONGS, type SongName, songLength, type StingerName } from './music';
+import { MusicPlayer, planLayers, type LayerPlan, type SongName, songLength, type StingerName } from './music';
 import { type Place, heard } from './spatial';
 import { startFire } from './fireambience';
 import { makeBuffer, SFX, type SfxName } from './sfx-synth';
@@ -143,7 +143,8 @@ function noiseSource(seed: number): () => number {
 function stored(key: string, fallback: number): number {
   try {
     const value = localStorage.getItem(key);
-    return value === null ? fallback : Math.max(0, Math.min(1, Number(value)));
+    if (!value?.trim() || !Number.isFinite(Number(value))) return fallback;
+    return Math.max(0, Math.min(1, Number(value)));
   } catch {
     return fallback;
   }
@@ -161,7 +162,9 @@ class Audio {
   private context: AudioContext | null = null;
   /** Our sounds, rendered when first wanted (or in the quiet after the first tap). */
   private readonly made = new Map<SfxName, AudioBuffer>();
-  private unlocked = false;
+  private warming = 0;
+  private readonly delayed = new Set<number>();
+  private readonly fading = new Set<Music>();
   /** The graph: master → compressor → out; each bus into master. */
   private sfx: GainNode | null = null;
   private air: GainNode | null = null;
@@ -200,19 +203,56 @@ class Audio {
     this.enabled = saved !== 'off';
     this.musicVolume = stored('pd-music-volume', 0.6);
     this.soundVolume = stored('pd-sound-volume', 0.8);
-    const unlock = (): void => this.unlock();
+    const unlock = (): void => {
+      if (this.context?.state !== 'running' && !paused() && this.audible()) this.unlock();
+    };
     // Safari on iOS lets sound start only from touchend or click, not pointerdown: every one of them
     // tries, until the context runs.
     for (const type of ['pointerdown', 'touchend', 'click', 'keydown']) addEventListener(type, unlock, { capture: true });
     // Out of sight (the tab hidden, the window minimised, Telegram's «deactivated»): the music's timer and the context stop.
-    onPause(() => {
-      this.music?.player.pause();
-      void this.context?.suspend();
-    });
+    onPause(() => this.sync());
     onResume(() => {
-      this.context?.resume().catch(() => undefined);
-      this.startMusic();
+      if (this.context) this.sync();
     });
+  }
+
+  private audible(): boolean {
+    return this.enabled && (this.musicVolume > 0 || this.soundVolume > 0);
+  }
+
+  /** Silence must stop the work, too. Each slider can sleep independently, even during a crossfade. */
+  private sync(): void {
+    const active = !paused() && this.audible();
+    if (active && !this.context) {
+      this.unlock();
+      return;
+    }
+    const ctx = this.context;
+    if (!ctx) return;
+    if (active) ctx.resume().catch(() => undefined);
+    else ctx.suspend().catch(() => undefined);
+    if (active && this.musicVolume > 0) {
+      this.startMusic();
+      this.sting?.play();
+    } else {
+      this.music?.player.pause();
+      for (const old of this.fading) old.player.pause();
+      if (this.enabled && this.musicVolume > 0) this.sting?.pause();
+      else {
+        this.sting?.dispose();
+        this.sting = null;
+      }
+    }
+    if (active && this.soundVolume > 0) {
+      this.warm();
+      this.startAir();
+    } else {
+      window.clearTimeout(this.warming);
+      this.warming = 0;
+      for (const timer of this.delayed) window.clearTimeout(timer);
+      this.delayed.clear();
+      this.stopAir(false);
+    }
   }
 
   /** A moment of silence played inside the gesture: what finally wakes a context on iOS. */
@@ -228,18 +268,14 @@ class Audio {
   }
 
   private unlock(): void {
-    if (this.unlocked) {
-      if (this.context && this.context.state !== 'running' && !paused()) {
-        this.context.resume().catch(() => undefined);
-        this.silence(this.context);
-      }
+    if (this.context) {
+      this.context.resume().catch(() => undefined);
+      this.silence(this.context);
       return;
     }
-    this.unlocked = true;
     try {
       const ctx = new AudioContext();
       this.context = ctx;
-      ctx.resume().catch(() => undefined);
       this.silence(ctx);
       const compressor = ctx.createDynamicsCompressor();
       compressor.threshold.value = -14;
@@ -263,27 +299,25 @@ class Audio {
       this.musicFilter.connect(this.musicDuck).connect(this.musicBus).connect(master);
       this.stingers.connect(this.musicBus);
       this.levels();
-      this.warm();
-      const white = noiseSource(12345);
-      const noise = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate);
-      const data = noise.getChannelData(0);
-      for (let i = 0; i < data.length; i++) data[i] = white();
-      this.noise = noise;
     } catch {
+      // Some WebViews refuse the first attempt. Let the next gesture try again.
+      this.context?.close().catch(() => undefined);
       this.context = null;
+      return;
     }
-    this.startMusic();
-    this.startAir();
+    this.sync();
   }
 
   /** Renders our sounds in the quiet after the first tap, a few at a time, so the first fight does not stutter on them. */
   private warm(): void {
+    if (this.warming) return;
     const queue = (Object.keys(SFX) as SfxName[]).filter((name) => !this.made.has(name));
     const next = (): void => {
-      for (const name of queue.splice(0, 1)) this.make(name);
-      if (queue.length) window.setTimeout(next, 25);
+      this.warming = 0;
+      this.make(queue.shift()!);
+      if (queue.length) this.warming = window.setTimeout(next, 25);
     };
-    window.setTimeout(next, 250);
+    if (queue.length) this.warming = window.setTimeout(next, 250);
   }
 
   private make(name: SfxName): AudioBuffer | undefined {
@@ -323,9 +357,7 @@ class Audio {
    */
   play(name: Sound, rate = 1, volume = 1, at?: Place, pan?: number): void {
     const ctx = this.context;
-    if (!this.enabled || !ctx || !this.sfx || paused() || ctx.state !== 'running') return;
-    const buffer = this.buffer(name);
-    if (!buffer) return;
+    if (!this.enabled || !this.soundVolume || !ctx || !this.sfx || paused() || ctx.state !== 'running') return;
     const now = performance.now();
     // Not the same sound on top of itself, nor too many at once.
     if (now - (this.last.get(name) ?? -1e9) < GAP_MS) return;
@@ -342,6 +374,8 @@ class Audio {
       cutoff = place.cutoff;
     }
     if (gainValue < 0.01) return;
+    const buffer = this.buffer(name);
+    if (!buffer) return;
     this.last.set(name, now);
     const vary = VARY[name] ?? DEFAULT_VARY;
     const source = ctx.createBufferSource();
@@ -375,7 +409,12 @@ class Audio {
 
   /** Plays a sound a little later (a sequence: a chest's creak, then what is inside). */
   later(ms: number, name: Sound, rate = 1, volume = 1, at?: Place): void {
-    window.setTimeout(() => this.play(name, rate, volume, at), ms);
+    if (!this.enabled || !this.soundVolume || !this.context || paused()) return;
+    const timer = window.setTimeout(() => {
+      this.delayed.delete(timer);
+      this.play(name, rate, volume, at);
+    }, ms);
+    this.delayed.add(timer);
   }
 
   /** Coins: one clink for a few, a little cascade for a pile. */
@@ -426,13 +465,15 @@ class Audio {
   private fadeOut(old: Music): void {
     const ctx = this.context;
     const stop = (): void => {
+      this.fading.delete(old);
       old.player.dispose();
       old.gain.disconnect();
     };
-    if (ctx) {
+    if (ctx && !paused() && this.enabled && this.musicVolume > 0) {
       // Its own fade-in may not have begun yet: that is dropped, and the fade-out starts from where it is.
       old.gain.gain.cancelScheduledValues(ctx.currentTime);
       old.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.4);
+      this.fading.add(old);
       window.setTimeout(stop, 1800);
     } else {
       stop();
@@ -449,7 +490,7 @@ class Audio {
   }
 
   private startMusic(): void {
-    if (!this.unlocked || !this.enabled || !this.track || paused()) return;
+    if (!this.enabled || !this.musicVolume || !this.track || paused()) return;
     const ctx = this.context;
     if (!this.music) {
       // A tune played here needs the audio graph; without one there is no music.
@@ -476,7 +517,7 @@ class Audio {
   /** A short piece of music over everything: a fanfare for a victory, a falling phrase for the hero's death. The music dips under it. */
   stinger(name: StingerName): void {
     const ctx = this.context;
-    if (!this.enabled || !ctx || !this.stingers || paused() || ctx.state !== 'running') return;
+    if (!this.enabled || !this.musicVolume || !ctx || !this.stingers || paused() || ctx.state !== 'running') return;
     this.sting?.dispose();
     this.duck(0.2, songLength(name).loop * 1000 + 400);
     const player: MusicPlayer = new MusicPlayer(ctx, name, this.stingers, {
@@ -504,14 +545,13 @@ class Audio {
     this.startAir();
   }
 
-  private stopAir(): void {
+  private stopAir(fade = true): void {
     const playing = this.playing;
     const ctx = this.context;
     this.playing = null;
     if (!playing || !ctx) return;
     for (const timer of playing.timers) window.clearTimeout(timer);
-    playing.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.6);
-    window.setTimeout(() => {
+    const stop = (): void => {
       for (const node of playing.nodes) {
         try {
           node.stop();
@@ -520,12 +560,22 @@ class Audio {
         }
       }
       playing.gain.disconnect();
-    }, 2500);
+    };
+    if (fade) {
+      playing.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.6);
+      window.setTimeout(stop, 2500);
+    } else stop();
   }
 
   private startAir(): void {
     const ctx = this.context;
-    if (!ctx || !this.air || !this.noise || this.playing) return;
+    if (!ctx || !this.air || this.playing || !this.enabled || !this.soundVolume || paused()) return;
+    if (!this.noise) {
+      const white = noiseSource(12345);
+      this.noise = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate);
+      const data = this.noise.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = white();
+    }
     // The camp's air is its fire, made fresh and never looped (fireambience.ts).
     if (this.region === null) {
       this.playing = startFire(ctx, this.air, this.noise);
@@ -599,17 +649,22 @@ class Audio {
   /** An ambient one-off through the region's own fade. */
   private playAir(name: Sound, rate: number, volume: number, pan: number, into: GainNode): void {
     const ctx = this.context;
+    if (!ctx || ctx.state !== 'running') return;
     const buffer = this.buffer(name);
-    if (!ctx || !buffer || ctx.state !== 'running') return;
+    if (!buffer) return;
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.playbackRate.value = rate;
     const gain = ctx.createGain();
     gain.gain.value = volume;
-    const panner = ctx.createStereoPanner();
-    panner.pan.value = pan;
-    source.connect(gain).connect(panner).connect(into);
-    source.onended = () => panner.disconnect();
+    let tail: AudioNode = source.connect(gain);
+    if (ctx.createStereoPanner) {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = pan;
+      tail = tail.connect(panner);
+    }
+    tail.connect(into);
+    source.onended = () => tail.disconnect();
     source.start();
   }
 
@@ -617,22 +672,23 @@ class Audio {
     this.enabled = enabled;
     store('pd-sound', enabled ? 'on' : 'off');
     this.levels();
-    if (enabled) this.startMusic();
-    else {
-      this.music?.player.pause();
-    }
+    this.sync();
   }
 
   setMusicVolume(volume: number): void {
+    const wasMuted = !this.musicVolume;
     this.musicVolume = Math.max(0, Math.min(1, volume));
     store('pd-music-volume', String(this.musicVolume));
     this.levels();
+    if (wasMuted !== !this.musicVolume) this.sync();
   }
 
   setSoundVolume(volume: number): void {
+    const wasMuted = !this.soundVolume;
     this.soundVolume = Math.max(0, Math.min(1, volume));
     store('pd-sound-volume', String(this.soundVolume));
     this.levels();
+    if (wasMuted !== !this.soundVolume) this.sync();
   }
 }
 

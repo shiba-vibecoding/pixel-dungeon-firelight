@@ -62,7 +62,7 @@ export function sacrifice(ctx: Ctx, char: Char): void {
     return;
   }
   fire.volume = 0;
-  dropItem(ctx.floor, fire.pos, createItem('wipeOut'));
+  dropItem(ctx, fire.pos, createItem('wipeOut'));
   ctx.effects.push({ type: 'sacrifice', depth: ctx.depth, pos: fire.pos, outcome: 'reward' });
 }
 

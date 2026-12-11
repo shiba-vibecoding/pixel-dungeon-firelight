@@ -118,6 +118,7 @@ import { type Launch, Motion } from './motion';
 import { Scenery } from './scenery';
 import { Feedback } from './feedback';
 import { Finds, MapControls } from './mapui';
+import { landmark, landmarkRoute, sameRoute, type Landmark } from './waypoint';
 import { type HintId, hints } from './hints';
 import { lookIndex, preloadSheets, regionIndex } from './worldsheets';
 import { type ShareCard, shareCard, sharePicture, storyCard } from './share';
@@ -142,8 +143,8 @@ import { boxOf, CamControl } from './camcontrol';
 import { Pace } from './pace';
 import { Refusals } from './refusal';
 import { forgetSight, seenCells, seenEnemies } from './sight';
-import { interruptWalk, tookDamage, type Vitals, vitalsOf } from './interrupt';
-import { confirmDanger, firstDanger, gasCells, gasKindAt, stepDanger } from './mistap';
+import { interruptWalk, releaseKey, tookDamage, type Vitals, vitalsOf } from './interrupt';
+import { cloudBlocksStep, confirmDanger, firstDanger, gasCells, gasKindAt, stepDanger } from './mistap';
 import { causeName, causeNote, packLine } from './deathcopy';
 import { labelWords, runLabel } from './labels';
 import { clearMemo, loadMemo, type Memo, memoValid, saveMemo } from './windowmemo';
@@ -371,8 +372,11 @@ const mapControlsActions = {
   whole: () => {
     const world = session?.world;
     const me = world && heroById(world, session!.myId);
+    if (me && world && !cam.overview) stopWalking();
+    preview.clear();
     cam.toggleOverview(world && me ? boxOf(exploredCells(world, me.depth), WIDTH, TILE) : null);
   },
+  waypoint: plotStairs,
   home: () => cam.recentre(),
   photo: () => openPhoto(),
   attack: () => {
@@ -732,6 +736,8 @@ function enterGame(next: Session, roomId: string | null, welcome = t.welcome): v
   session = next;
   session.hold = overlayOpen;
   liveArrival = null;
+  releaseKey(held);
+  preview.clear();
   seenGeneration = -1;
   deathShown = -1;
   walk.reset();
@@ -1289,6 +1295,10 @@ const HOLD_TO_REPLACE_MS = 1200;
 // In a run it opens the menu or closes the window (enterGame).
 onWindow((closable) => {
   if (!session) backButton(closable ? () => void closeOverlay() : null);
+  else {
+    endStride();
+    cancelTouches();
+  }
 });
 
 function toTitle(ask = true): void {
@@ -1298,7 +1308,8 @@ function toTitle(ask = true): void {
   walk.reset();
   aim = null;
   examining = false;
-  held.code = '';
+  releaseKey(held);
+  preview.clear();
   audio.calmDown();
   audio.playMusic('camp');
   audio.ambience(null);
@@ -1393,8 +1404,8 @@ function openMenu(): void {
   showMenu({
     ...(labelled ? { run: { label: labelled, sub: [dailyRun ? t.daily : '', depthText].filter(Boolean).join(' · ') } } : {}),
     onResume: hideOverlay,
-    onHelp: () => showHelp(hideOverlay),
-    onBadges: () => showBadges(hideOverlay),
+    onHelp: () => showHelp(openMenu),
+    onBadges: () => showBadges(openMenu),
     onJournal: () => openJournal(openMenu),
     onSettings: () => settings(openMenu),
     onReport: session?.mode === 'online'
@@ -1610,7 +1621,6 @@ function interruptHero(except: string | null = null): void {
   const live = held.striding && session?.beatMs != null;
   interruptWalk(walk, held, except);
   if (live) {
-    held.striding = false;
     send({ type: 'plan', steps: [] }, performance.now());
   }
 }
@@ -1718,6 +1728,9 @@ function step(world: World, now: number, visible: readonly boolean[]): void {
     // An arrow held down goes on from where the last step leads, as long as the way is open.
     const upcoming = walk.queue[0] ?? ahead + held.dx + held.dy * WIDTH;
     if (companionOnTheMove(world, me, upcoming)) return;
+    // Never pre-send an entry into gas: let the current turn finish and the
+    // field of view settle before checking that cell from the new position.
+    if (confirmDanger.on && gasCells(world, me.depth).has(upcoming)) return;
     const next = walk.queue.shift() ?? upcoming;
     const level = levelAt(world, me.depth);
     const open = findPath(level, ahead, next, occupiedCells(world, me.depth), exploredCells(world, me.depth), (me.levitating ?? 0) > 0);
@@ -1737,6 +1750,7 @@ function step(world: World, now: number, visible: readonly boolean[]): void {
     const there = visible[next] ? charAt(world, me.depth, next) : undefined;
     if (there && 'kind' in there && !swapsWithHero(there)) held.code = '';
     else tapCell(next, true);
+    if (overlayOpen()) return;
   }
 
   if (walk.chase) {
@@ -1748,14 +1762,12 @@ function step(world: World, now: number, visible: readonly boolean[]): void {
       send({ type: 'attack', target: mob.id }, now);
       return;
     } else {
-      const path = findPath(
-        level, me.pos, mob.pos, occupiedCells(world, me.depth, mob.pos), exploredCells(world, me.depth), (me.levitating ?? 0) > 0,
-      );
-      if (!path || path.length < 2) {
+      const path = routeFor(world, me, level, mob.pos);
+      if (path.length < 2) {
         walk.chase = null;
         return;
       }
-      send({ type: 'move', to: path[0]! }, now);
+      guardedMove(world, me, path[0]!, now);
       return;
     }
   }
@@ -1768,7 +1780,7 @@ function step(world: World, now: number, visible: readonly boolean[]): void {
       walk.reset();
       return;
     }
-    send({ type: 'move', to: next }, now);
+    guardedMove(world, me, next, now);
     return;
   }
 
@@ -2123,8 +2135,8 @@ function tapCell(cell: number, quiet = false): void {
       openAt(world, me, cell, performance.now());
       return;
     }
-    const way = findPath(level, me.pos, cell, occupiedCells(world, me.depth), explored, floating);
-    if (way && way.length > 1) {
+    const way = routeFor(world, me, level, cell);
+    if (way.length > 1) {
       // A far chest shows its way first, as any far cell does.
       if (confirmFirst(world, me, cell, way.slice(0, -1), planned, quiet, vnow)) return;
       walk.queue = way.slice(0, -1);
@@ -2180,7 +2192,6 @@ function tapCell(cell: number, quiet = false): void {
   if (level.map[cell] === T.ALCHEMY) view.say(t.alchemyPot, '#ffff44');
   // The way goes round monsters in sight, known traps (findPath) and clouds of gas in sight, where another way exists.
   // In a fight (a hostile in sight) it also keeps off the items on the floor, where an equally short way exists (pathpreview.ts).
-  const occupied = occupiedCells(world, me.depth);
   walk.queue = routeFor(world, me, level, cell);
   if (walk.queue.length === 0) {
     // No way around a known trap: walk up to it and say so; a tap on the trap itself steps onto it.
@@ -2213,12 +2224,7 @@ function tapCell(cell: number, quiet = false): void {
       if (!quiet) feedback.aim(walk.queue[walk.queue.length - 1]!, false, vnow);
       return;
     }
-    walk.queue = [];
-    held.code = '';
-    askDanger(world, me, way[0]!, () => {
-      const now = session?.world && heroById(session.world, session.myId);
-      if (now && isAlive(now) && now.pos === me.pos) walk.queue = way;
-    });
+    confirmCloudEntry(world, me, way[0]!);
     return;
   }
   if (!quiet && walk.queue.length > 1) feedback.aim(cell, false, vnow);
@@ -2237,6 +2243,39 @@ function routeFor(world: World, me: Hero, level: Level, cell: number): number[] 
   });
 }
 
+/** Offer a way back in classic solo only. A live room replans a 'go' order independently. */
+function mapTarget(world: World, me: Hero, level: Level): Landmark | null {
+  if (!cam.overview || !session || session.mode !== 'solo' || session.beatMs !== null || !isAlive(me) ||
+      aim || examining || overlayOpen() || loupe.active || seenEnemies(world, me).length) return null;
+  return landmark(level, exploredCells(world, me.depth), me.pos, hasAmulet(me));
+}
+
+function plotStairs(): void {
+  const world = session?.world;
+  const me = world && heroById(world, session!.myId);
+  if (!world || !me || session!.busy) return;
+  const level = levelAt(world, me.depth);
+  const dest = mapTarget(world, me, level);
+  if (!dest) return;
+  stopWalking();
+  walk.reset();
+  const path = landmarkRoute(level, exploredCells(world, me.depth), me.pos, dest, occupiedCells(world, me.depth), gasCells(world, me.depth));
+  if (!path.length) {
+    preview.clear();
+    toast(t.input.path.blocked);
+  } else if (preview.landmark === dest && !preview.stale(me.pos, me.depth) && sameRoute(preview.path, path)) {
+    preview.clear();
+    cam.exitOverview(true);
+    // Walk only. In particular no walk.stairs or walk.goal: even after an interruption
+    // the resume action must never turn this shortcut into permission to change floors.
+    walk.queue = path;
+    feedback.aim(level[dest], false, fx.now);
+  } else {
+    preview.show(level[dest], path, me.pos, me.depth, fx.now, dest);
+  }
+  drawPace.force();
+}
+
 /** The route on show, waiting for the second tap on its cell (pathpreview.ts). */
 const preview = new PathPreview();
 /**
@@ -2247,21 +2286,30 @@ const routeTag = Object.assign(document.createElement('div'), { className: 'fl-r
 routeTag.hidden = true;
 document.body.append(routeTag);
 let routeTagFor = '';
+let routeMargin = 0;
+let routeHeight = 0;
+let routeViewport = 0;
 function placeRouteTag(): void {
-  if (!preview.active || loupe.active) {
+  if (!preview.active || loupe.active || preview.landmark) {
     routeTag.hidden = true;
     routeTagFor = '';
     return;
   }
   const text = t.input.path.tag(preview.path.length);
-  if (routeTagFor !== text) {
+  if (routeTagFor !== text || routeViewport !== innerWidth) {
     routeTagFor = text;
+    routeViewport = innerWidth;
     routeTag.textContent = text;
+    routeTag.hidden = false;
+    routeMargin = Math.ceil(routeTag.offsetWidth / 2) + 6;
+    routeHeight = routeTag.offsetHeight;
   }
-  routeTag.hidden = false;
   const at = cellClient(preview.cell);
-  routeTag.style.left = `${Math.round(at.x)}px`;
-  routeTag.style.top = `${Math.round(at.y - 22)}px`;
+  const { top, bottom } = hud.freeZone();
+  const y = at.y - 22 < top + routeHeight ? at.y + 22 + routeHeight : at.y - 22;
+  const margin = Math.min(routeMargin, routeViewport / 2);
+  routeTag.style.left = `${Math.round(Math.max(margin, Math.min(at.x, routeViewport - margin)))}px`;
+  routeTag.style.top = `${Math.round(Math.max(top + routeHeight, Math.min(y, bottom)))}px`;
 }
 
 /**
@@ -2288,6 +2336,28 @@ function refuse(cell: number, reason: string, text: string, now: number): void {
   if (refusals.allow(cell, reason, performance.now())) view.say(text, '#ff8800');
   feedback.refuse(cell, now);
   held.code = '';
+}
+
+function guardedMove(world: World, me: Hero, next: number, now: number): void {
+  if (cloudBlocksStep(world, me, next, confirmDanger.on)) confirmCloudEntry(world, me, next);
+  else send({ type: 'move', to: next }, now);
+}
+
+/** The answer consents to this one step, not a chase, purchase or change of floor beyond it.
+ * The hero object is mutable: capture coordinates before opening the question. */
+function confirmCloudEntry(world: World, me: Hero, next: number): void {
+  const { pos, depth } = me;
+  const owner = session;
+  const kind = gasKindAt(world.floors[depth], next);
+  walk.reset();
+  endStride();
+  askDanger(world, me, next, () => {
+    const current = session?.world;
+    const hero = current && heroById(current, session!.myId);
+    if (!current || !hero || session !== owner || !isAlive(hero) || hero.depth !== depth || hero.pos !== pos || !adjacent(pos, next)) return;
+    if (stepDanger(current, hero, next) && gasKindAt(current.floors[depth], next) !== kind) return;
+    send({ type: 'move', to: next }, performance.now());
+  });
 }
 
 /** The question before a step into a cloud: the gas's name and what it does (i18n-safety.ts); «Cancel» at the left, «Walk in» at the right. */
@@ -2575,7 +2645,12 @@ function guardScreen(): Screen {
   };
 }
 onResume(() => touchGuard.resumed(performance.now()));
-onPause(() => touchGuard.reset());
+function cancelTouches(): void {
+  touchGuard.reset();
+  cam.cancelTouches();
+  clearTimeout(pressTimer);
+  endLoupe();
+}
 
 canvas.addEventListener('pointerdown', (event) => {
   if (!session?.world || overlayOpen()) return;
@@ -2585,7 +2660,10 @@ canvas.addEventListener('pointerdown', (event) => {
     guardScreen(),
   );
   // A palm, a grip or the touch that woke the app never reaches the camera.
-  if (kept) return;
+  if (kept) {
+    if (loupe.id >= 0) endLoupe();
+    return;
+  }
   // The middle button pans; the browser's own use of it (a scrolling cursor) is not wanted.
   if (event.button === 1) event.preventDefault();
   // The HUD, log and toolbar are HTML over the canvas: what reaches here is a touch on the map.
@@ -2605,8 +2683,10 @@ canvas.addEventListener('mousedown', (event) => {
 });
 
 canvas.addEventListener('pointermove', (event) => {
+  if (touchGuard.blocked(event.pointerId)) return;
   const at = toDevice(event.clientX, event.clientY);
   cam.pointerMove(event.pointerId, at.x, at.y, event.timeStamp);
+  if (event.pointerId !== loupe.id) return;
   loupePoint.x = event.clientX;
   loupePoint.y = event.clientY;
   if (loupe.active && event.pointerId === loupe.id) retarget(event.clientX, event.clientY);
@@ -2620,7 +2700,7 @@ const lift = (event: PointerEvent): void => {
   if (lifted !== 'none') {
     const cell = loupe.lastCell;
     endLoupe();
-    if (lifted === 'act' && cell >= 0) holdAction(cell);
+    if (tapped && lifted === 'act' && cell >= 0 && !overlayOpen()) holdAction(cell);
   }
   if (event.type !== 'pointerup') {
     cam.pointerCancel(event.pointerId);
@@ -2632,6 +2712,7 @@ const lift = (event: PointerEvent): void => {
 };
 canvas.addEventListener('pointerup', lift);
 canvas.addEventListener('pointercancel', lift);
+canvas.addEventListener('lostpointercapture', lift);
 
 /* Co-op signals (coop-marks.ts): a long press on the map pings that cell for the party. */
 const coop = new CoopMarks(hud.root);
@@ -2652,12 +2733,11 @@ function armPing(at: { x: number; y: number }, loupeOn = false): void {
     const holding = loupe.active ? true : cam.tapping === started;
     if (!holding || !session?.world || overlayOpen()) return;
     if (loupe.active) endLoupe();
-    const x = Math.floor((camera.x + at.x / camera.zoom) / TILE);
-    const y = Math.floor((camera.y + at.y / camera.zoom) / TILE);
-    if (x < 0 || y < 0 || x >= WIDTH || y >= HEIGHT) return;
+    const cell = tapCellAt(at.x, at.y);
+    if (cell < 0) return;
     // The touch is spent: lifting the finger walks nowhere.
     cam.spend();
-    if (coop.ping(session, view.depth, x + y * WIDTH)) haptic('hit');
+    if (coop.ping(session, view.depth, cell)) haptic('hit');
   }, loupeOn ? LOUPE_PING_MS : LONG_PRESS_MS);
 }
 
@@ -2851,6 +2931,10 @@ function tapAt(px: number, py: number): void {
   const under = tapCellAt(px, py);
   const x = under >= 0 ? under % WIDTH : -1;
   const y = under >= 0 ? Math.floor(under / WIDTH) : -1;
+  if (cam.overview && preview.landmark && under === preview.cell) {
+    plotStairs();
+    return;
+  }
   // The whole level is on: a tap on the map walks there (below) and takes the view back to the normal zoom, eased.
   if (cam.overview) cam.exitOverview(true);
   if (x < 0 || y < 0 || x >= WIDTH || y >= HEIGHT) return;
@@ -2884,9 +2968,11 @@ function tapCellAt(px: number, py: number): number {
 
 /** Stops what the hero is doing over several turns: a walk, a chase, a rest, a key held; under live turns the plan already sent too. */
 function stopWalking(): void {
+  const stride = held.striding;
   stopForTap(walk, held);
+  liveArrival = null;
   const me = session?.world && heroById(session.world, session.myId);
-  if (me && session!.beatMs !== null && me.plan?.length) send({ type: 'plan', steps: [] }, performance.now());
+  if (me && session!.beatMs !== null && (stride || me.plan?.length)) send({ type: 'plan', steps: [] }, performance.now());
 }
 
 /** Whether the tapCell under way came from the pointer (tapAt), not a key or a walk: only a finger or a click on a wall means the floor by it. */
@@ -3076,15 +3162,16 @@ function startResting(): void {
 
 /** The direction key held down, if any: the hero walks on while it is. */
 const held = { code: '', dx: 0, dy: 0, striding: false };
+function endStride(): void {
+  if (releaseKey(held) && session?.beatMs != null) send({ type: 'plan', steps: [] }, performance.now());
+}
 addEventListener('keyup', (event) => {
-  if (event.code !== held.code) return;
-  held.code = '';
-  // Live turns: the stride the key began stops with it.
-  if (held.striding && session?.beatMs != null) send({ type: 'plan', steps: [] }, performance.now());
-  held.striding = false;
+  if (event.code === held.code) endStride();
 });
-addEventListener('blur', () => {
-  held.code = '';
+addEventListener('blur', endStride);
+onPause(() => {
+  stopWalking();
+  cancelTouches();
 });
 
 /** Shift + these pan the view (camcontrol.ts keyPan). */
@@ -3099,6 +3186,12 @@ const KEYS: Record<string, [number, number]> = {
 };
 
 addEventListener('keydown', (event) => {
+  if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+  if ((event.code === 'Space' || event.code === 'Enter') && event.target instanceof HTMLButtonElement &&
+      event.target.classList.contains('fl-waypoint')) {
+    if (event.repeat) event.preventDefault();
+    return;
+  }
   const world = session?.world;
   const me = world && heroById(world, session!.myId);
   if (!world || !me || overlayOpen()) {
@@ -3116,6 +3209,7 @@ addEventListener('keydown', (event) => {
   if (dir) {
     // Held down, the walking goes on by itself (see step); the keyboard's repeats are not needed.
     if (!event.repeat) {
+      endStride();
       held.code = event.code;
       held.dx = dir[0];
       held.dy = dir[1];
@@ -3137,6 +3231,10 @@ addEventListener('keydown', (event) => {
         }
       }
     }
+  } else if (event.repeat && !['Equal', 'Minus', 'NumpadAdd', 'NumpadSubtract'].includes(event.code)) {
+    // Holding Tab must not fight on its own, nor should a long press spend extra turns.
+    if (['Tab', 'Space', 'Enter'].includes(event.code)) event.preventDefault();
+    return;
   } else if (event.code === 'Space' || event.code === 'Numpad5' || event.code === 'Period') {
     act('wait');
   } else if (event.code === 'KeyR') {
@@ -3151,6 +3249,10 @@ addEventListener('keydown', (event) => {
     tapCell(me.pos);
   } else if (event.code === 'Escape') {
     if (aim) aim = null;
+    else if (examining) examining = false;
+    else if (preview.active) preview.clear();
+    else if (cam.overview) cam.exitOverview(true);
+    else if (underway(walk) || held.code || me.plan?.length) stopWalking();
     else openMenu();
   } else if (event.code === 'KeyT' || event.code === 'Digit1') {
     toggleQuickslot(0);
@@ -3673,6 +3775,9 @@ function tick(now: number): void {
       resetTargeting();
     }
     seenGeneration = session.generation;
+    releaseKey(held);
+    liveArrival = null;
+    preview.clear();
     quipSys.reset();
     bossFx.reset();
     view.reset(me.depth);
@@ -3991,6 +4096,9 @@ function tick(now: number): void {
   // The attack indicator and «go on», right there on the map's column.
   if (walk.goal === me.pos) walk.goal = null;
   const foe = isAlive(me) ? attackTarget(world, me) : null;
+  const dest = mapTarget(world, me, level);
+  if (preview.landmark && preview.landmark !== dest) preview.clear();
+  mapControls.destination(dest, preview.landmark ? preview.path.length : 0);
   placeHover();
   placeRouteTag();
   hints.pump();

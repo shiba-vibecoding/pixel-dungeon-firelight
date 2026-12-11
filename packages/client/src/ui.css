@@ -773,13 +773,13 @@ button.pd-slot:active, .pd-slot.pressed { background: var(--stone-900); }
 
 /* ---------- Справка ---------- */
 .pd-tips { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.pd-tip { display: grid; grid-template-columns: 44px 1fr; gap: var(--space-3); align-items: center; padding: var(--space-2) 0; border-bottom: var(--u) solid var(--stone-500); }
+.pd-tip { display: grid; grid-template-columns: 44px minmax(0, 1fr); overflow-wrap: anywhere; gap: var(--space-3); align-items: center; padding: var(--space-2) 0; border-bottom: var(--u) solid var(--stone-500); }
 .pd-tip:last-child { border-bottom: 0; }
 .pd-tip-ico { width: 44px; height: 44px; display: grid; place-items: center; background: var(--stone-800); clip-path: var(--notch); }
 .pd-tip-ico .pd-icon { width: calc(var(--w) * var(--u)); height: calc(var(--h) * var(--u)); }
 .pd-tip-ico .pd-item { transform: scale(.75); }
 .pd-tip b { font-weight: 400; color: var(--gold); }
-.pd-tips.plain .pd-tip { grid-template-columns: 16px 1fr; }
+.pd-tips.plain .pd-tip { grid-template-columns: 16px minmax(0, 1fr); }
 .pd-tips.plain .pd-tip::before { content: ""; width: calc(3 * var(--u)); height: calc(3 * var(--u)); background: var(--gold-deep); align-self: start; margin-top: 9px; }
 .pd-tips.plain .pd-tip-ico { display: none; }
 

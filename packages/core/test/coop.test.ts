@@ -55,11 +55,13 @@ describe('co-op', () => {
     const { world } = party();
     const alice = heroById(world, 'alice')!;
     const bob = heroById(world, 'bob')!;
-    bob.hp = 0;
+    Object.assign(bob, { hp: 0, killedBy: 'rat', dizzy: 7, marked: 8, hungerTime: 9, plan: [{ type: 'go', to: 150 }] });
     alice.pos = levelAt(world, 1).exit;
     expect(act(world, 'alice', { type: 'descend' }).ok).toBe(true);
     expect(bob.hp).toBeGreaterThan(0);
     expect(bob.depth).toBe(2);
+    expect(bob).toMatchObject({ killedBy: null, dizzy: 0, marked: 0, hungerTime: 0 });
+    expect(bob.plan ?? []).toHaveLength(0);
     // Up and down again: no cure.
     bob.hp = 0;
     alice.pos = levelAt(world, 2).entrance;

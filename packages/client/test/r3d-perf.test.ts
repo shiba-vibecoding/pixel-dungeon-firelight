@@ -2,9 +2,38 @@ import { describe, expect, it } from 'vitest';
 import type { Texture, WebGLRenderer } from 'three';
 import { fx } from '../src/fx';
 import { BloodWater } from '../src/r3d/bloodwater';
+import { Fog } from '../src/r3d/fogofwar';
 import { Governor } from '../src/r3d/governor';
 import { subImage } from '../src/r3d/texsub';
 import { still } from '../src/r3d/quadbatch';
+
+describe('fog uploads follow actual visibility changes', () => {
+  it('does not re-upload settled or sub-pixel fog and never overwrites baked light', () => {
+    const fog = new Fog();
+    fog.set([true], [true], true);
+    fog.setPools(new Uint8Array([19, 40, 211]));
+    const pixels = fog.texture.image.data as Uint8Array;
+    expect([...pixels.slice(0, 4)]).toEqual([0, 19, 40, 211]);
+    const initial = fog.texture.version;
+    for (let turn = 0; turn < 100; turn++) {
+      fog.set([true], [true], false);
+      expect(fog.step(20)).toBe(false);
+    }
+    expect(fog.texture.version).toBe(initial);
+    fog.set([false], [true], false);
+    expect(fog.step(0.1)).toBe(true);
+    expect(fog.texture.version).toBe(initial);
+    for (let i = 0; i < 40; i++) fog.step(100);
+    expect([...pixels.slice(0, 4)]).toEqual([140, 19, 40, 211]);
+    expect(fog.texture.version).toBeGreaterThan(initial);
+    fog.set([true], [true], false);
+    expect(fog.step(16)).toBe(true);
+    fog.set([], [], true);
+    expect(fog.step(16)).toBe(false);
+    expect([...pixels.slice(0, 4)]).toEqual([255, 19, 40, 211]);
+    fog.dispose();
+  });
+});
 
 describe('the governor judges slow frames too', () => {
   const run = (governor: Governor, dt: number, hz: number, seconds: number): string[] => {

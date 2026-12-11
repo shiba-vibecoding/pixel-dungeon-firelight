@@ -1,6 +1,7 @@
 import { audio } from './audio';
 import { t } from './i18n';
 import { P } from './i18n-photo';
+import type { Landmark } from './waypoint';
 
 /*
  * The map's own controls and the finds (design system: .pd-mapctl, .pd-finds).
@@ -15,6 +16,7 @@ export interface MapActions {
   zoomIn(): void;
   zoomOut(): void;
   whole(): void;
+  waypoint(): void;
   /** The photo mode's camera (the phone's; the wide screen's is in the HUD's corner). */
   photo(): void;
   home(): void;
@@ -31,6 +33,7 @@ export class MapControls {
   private readonly zoomIn: HTMLButtonElement;
   private readonly zoomOut: HTMLButtonElement;
   private readonly all: HTMLButtonElement;
+  private readonly waypoint: HTMLButtonElement;
   private readonly camera: HTMLButtonElement;
   private readonly attackButton: HTMLButtonElement;
   private readonly resumeButton: HTMLButtonElement;
@@ -59,10 +62,32 @@ export class MapControls {
     this.box.className = 'pd-mapctl';
     this.all = button('all', t.mapAll, actions.whole);
     this.all.setAttribute('aria-pressed', 'false');
+    this.all.setAttribute('aria-keyshortcuts', 'M');
+    this.waypoint = document.createElement('button');
+    this.waypoint.className = 'fl-waypoint';
+    this.waypoint.hidden = true;
+    this.waypoint.onclick = () => {
+      audio.play('click');
+      actions.waypoint();
+    };
     this.camera = button('photo', P.cameraTitle, actions.photo);
     this.camera.setAttribute('aria-keyshortcuts', 'P');
     this.box.append(this.attackButton, this.resumeButton, this.hero, this.zoomIn, this.zoomOut, this.all, this.camera);
-    root.append(this.box);
+    root.append(this.box, this.waypoint);
+  }
+
+  /** One thumb-sized action on the overview only, clear of the zoom controls. */
+  destination(target: Landmark | null, steps: number): void {
+    if (!target) {
+      if (!this.waypoint.hidden) this.waypoint.hidden = true;
+      return;
+    }
+    const text = steps > 0 ? t.input.path.go(steps) : t.input.path[target];
+    if (this.waypoint.textContent !== text) {
+      this.waypoint.textContent = text;
+      this.waypoint.classList.toggle('ready', steps > 0);
+    }
+    if (this.waypoint.hidden) this.waypoint.hidden = false;
   }
 
   /**

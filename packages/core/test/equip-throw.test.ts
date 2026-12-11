@@ -37,6 +37,23 @@ describe('throwing what is worn', () => {
     expect(hero.time).toBe(time + 2);
   });
 
+  it('an ankh during a returned throw never takes the last quest item from the pack', () => {
+    const { world, hero, cell } = solo();
+    const boomerang = createItem('missile.boomerang');
+    const key = { ...createItem('key.iron'), depth: 1 };
+    hero.weapon = boomerang;
+    hero.items = [createItem('ankh'), key];
+    hero.hp = 1;
+    hero.armor = null;
+    const skeleton = createMob('#sk', 'skeleton', cell, 'sleeping', 0);
+    skeleton.hp = 1;
+    floorAt(world, 1).mobs.push(skeleton);
+    const result = act(world, 'p', { type: 'throw', item: 'weapon', target: cell });
+    expect(result.ok && result.effects.some((e) => e.type === 'resurrected')).toBe(true);
+    expect(hero.items).toEqual([key]);
+    expect(hero.weapon).toBe(boomerang);
+  });
+
   it('armour comes off and flies; taking it off takes two turns', () => {
     const { world, hero, cell } = solo();
     const armour = hero.armor!;
@@ -109,6 +126,21 @@ describe('throwing what is worn', () => {
     hero.weapon = null;
     expect(act(world, 'p', { type: 'throw', item: 'weapon', target: cell })).toEqual({ ok: false, reason: 'no such item' });
     expect(hero.armor).not.toBeNull();
+  });
+
+  it.each(['hidden', 'lockedChest', 'crystalChest', 'mimic'] as const)('never drops a key inside a %s pile', (kind) => {
+    const { world, hero } = solo();
+    const floor = floorAt(world, 1);
+    const contents = createItem('potion.healing');
+    const key = { ...createItem('key.golden'), depth: 1 };
+    floor.heaps = [{ kind, pos: hero.pos, items: [contents] }];
+    hero.items = [key];
+    expect(act(world, 'p', { type: 'drop', item: 0 }).ok).toBe(true);
+    expect(lyingAt(world, hero.pos)).toEqual([contents]);
+    const landed = floor.heaps.find((h) => h.kind === 'heap')!;
+    expect(landed.items).toEqual([key]);
+    expect(canEnter(levelAt(world, 1), landed.pos)).toBe(true);
+    expect(NEIGHBOURS8).toContain(landed.pos - hero.pos);
   });
 
   it('pack items throw as ever', () => {

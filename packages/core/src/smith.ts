@@ -68,7 +68,7 @@ export function talkToSmith(ctx: Ctx, hero: Hero): void {
   if (!quest.given) {
     quest.given = true;
     const pickaxe = createItem('weapon.pickaxe');
-    if (!collect(hero, pickaxe)) dropItem(ctx.floor, hero.pos, pickaxe);
+    if (!collect(hero, pickaxe)) dropItem(ctx, hero.pos, pickaxe);
     line = 'intro';
   } else if (!quest.done) {
     const pickaxe = pickaxeOf(hero);
@@ -105,7 +105,7 @@ export function mine(ctx: Ctx, hero: Hero): void {
   if (pos < 0) return;
   ctx.level.map[pos] = T.WALL;
   const ore = createItem('quest.ore');
-  if (!collect(hero, ore)) dropItem(ctx.floor, hero.pos, ore);
+  if (!collect(hero, ore)) dropItem(ctx, hero.pos, ore);
   // Hard work: it makes one hungry.
   if (!isStarving(hero)) hero.hunger = Math.min(STARVING, hero.hunger + STARVING / 10);
   ctx.effects.push({ type: 'mined', depth: ctx.depth, pos, hero: hero.id });

@@ -36,6 +36,7 @@ describe('the ankh', () => {
     const result = act(world, 'p', { type: 'wait' });
     expect(result.ok && result.effects.some((e) => e.type === 'resurrected')).toBe(true);
     expect(hero.hp).toBe(hero.ht);
+    expect(hero.pos).toBe(levelAt(world, 1).entrance);
     expect(hero.gold).toBe(0);
     expect(hero.items.map((item) => item.kind)).toEqual(['key.iron']);
     expect(world.over).toBe(false);

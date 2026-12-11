@@ -62,12 +62,34 @@ export interface Floor {
 export function landItem(ctx: Ctx, pos: number, item: Item): void {
   const landed = underChallenges(ctx.world, item);
   if (hasFlag(ctx.level.map[pos]!, F.PIT)) (ctx.floor.falling ??= []).push(landed);
-  else dropItem(ctx.floor, pos, landed);
+  else dropItem(ctx, pos, landed);
 }
 
-/** Puts an item on a cell, adding to whatever lies there already (Heap.drop: as it is, unlike landItem). */
-export function dropItem(floor: Floor, pos: number, item: Item): void {
-  const heap = floor.heaps.find((h) => h.pos === pos);
+/** Loose drops must never become wares, locked loot or part of a hidden quest cache.
+ * Find the nearest reachable patch of floor in a fixed order, without rolling the room's RNG. */
+function looseDropCell(floor: Floor, level: Level, pos: number): number {
+  const queue = [pos];
+  const seen = new Set(queue);
+  for (let head = 0; head < queue.length; head++) {
+    for (const n of NEIGHBOURS8) {
+      const cell = queue[head]! + n;
+      if (seen.has(cell) || !canEnter(level, cell)) continue;
+      seen.add(cell);
+      const heap = floor.heaps.find((h) => h.pos === cell);
+      if ((!heap || heap.kind === 'heap') && !floor.mobs.some((mob) => mob.pos === cell && mob.state === 'passive')) return cell;
+      queue.push(cell);
+    }
+  }
+  return pos; // Entirely enclosed; keep the item in the original pile rather than losing it.
+}
+
+/** Puts an item on the floor, as it is (unlike landItem). */
+export function dropItem({ floor, level }: Pick<Ctx, 'floor' | 'level'>, pos: number, item: Item): void {
+  let heap = floor.heaps.find((h) => h.pos === pos);
+  if (heap && heap.kind !== 'heap') {
+    pos = looseDropCell(floor, level, pos);
+    heap = floor.heaps.find((h) => h.pos === pos);
+  }
   if (!heap) {
     floor.heaps.push({ pos, kind: 'heap', items: [item] });
   } else if (heap.kind !== 'heap') {

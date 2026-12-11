@@ -5,5 +5,5 @@
  * code 4002). test/version.test.ts fails whenever the rules' source changes
  * without RULES_VERSION going up, and says what RULES_HASH has become.
  */
-export const RULES_VERSION = 36;
-export const RULES_HASH = '4dad40ba6dfc5553';
+export const RULES_VERSION = 37;
+export const RULES_HASH = '5a713f887ac77b72';

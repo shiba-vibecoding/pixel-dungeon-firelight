@@ -38,6 +38,8 @@ const RU_GLYPHS: Record<Glyph, string> = {
   stench: 'зловония', viscosity: 'вязкости', displacement: 'смещения', entanglement: 'опутывания', autoRepair: 'самопочинки',
 };
 
+const points = (score: number): string => `${score} ${plural(score, 'очко', 'очка', 'очков')}`;
+
 export const ru: Strings = {
   gameName: 'Pixel Dungeon: У костра',
   subtitle: 'У костра',
@@ -57,7 +59,7 @@ export const ru: Strings = {
   musicVolume: 'Музыка',
   soundVolume: 'Звуки',
   heroName: 'Имя героя',
-  continueMeta: (heroClass, lvl, depth) => `${heroClass}, уровень ${lvl} · глубина ${depth}`,
+  continueMeta: (heroClass, lvl, depth) => `${heroClass}, ур. ${lvl} · этаж ${depth}`,
   take: 'Взять',
   choose: 'Выбрать',
   reforge: 'Перековать',
@@ -686,7 +688,7 @@ export const ru: Strings = {
   wellHealth: 'Сделав глоток, вы чувствуете, как ваши раны исцеляются.',
   wellAwareness: 'Сделав глоток, вы чувствуете, как в разум вливается знание: теперь вы знаете всё о надетых вещах, какие из вещей в рюкзаке прокляты, и все тайны этого уровня.',
   wellTransmutation: 'Вода в этом колодце странно мерцает. Бросьте в него что-нибудь — и посмотрите, что выйдет.',
-  transmuted: (from, to) => `Вода закручивается: ${from} превращается в ${to}!`,
+  transmuted: (from, to) => `Вода закружилась! Было: ${from}. Стало: ${to}.`,
   colors: ['голубое', 'алое', 'синее', 'зелёное', 'золотое', 'лиловое', 'чёрное', 'белесое', 'янтарное', 'коричневое', 'фиолетовое', 'серебряное'],
   unknownPotion: (color) => `${color} зелье`,
   unknownScroll: (rune) => `свиток "${rune}"`,
@@ -790,14 +792,14 @@ export const ru: Strings = {
   strShort: 'СИЛ',
   goldShort: 'зол.',
   dailyBoard: 'Таблица дня',
-  dailyEnd: (score) => `Ваш результат: ${score} очков`,
+  dailyEnd: (score) => `Ваш результат: ${points(score)}`,
   yourPlace: (n) => `Ваше место сегодня: ${n}`,
   noResults: 'Пока никого — будьте первым!',
   loading: 'Загрузка…',
   boardOffline: 'Таблица рекордов сейчас недоступна.',
   shareResult: 'Поделиться результатом',
-  shareText: (score, depth) => `Подземелье дня: ${score} очков, глубина ${depth}. Сможешь лучше?`,
-  shareTextRun: (score, depth) => `Pixel Dungeon: У костра — ${score} очков, глубина ${depth}. Спустишься глубже?`,
+  shareText: (score, depth) => `Подземелье дня: ${points(score)}, глубина ${depth}. Сможешь лучше?`,
+  shareTextRun: (score, depth) => `Pixel Dungeon: У костра — ${points(score)}, глубина ${depth}. Спустишься глубже?`,
   depthShort: (n) => `гл. ${n}`,
   plateClicks: 'Прижимная плита щёлкнула!',
   traps: {

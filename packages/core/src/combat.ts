@@ -121,7 +121,7 @@ export function attack(ctx: Ctx, attacker: Char, defender: Char, override: Attac
       const lost = ctx.rng.intBetween(Math.trunc(defender.gold / 10), Math.trunc(defender.gold / 2));
       if (lost > 0) {
         defender.gold -= lost;
-        dropItem(ctx.floor, defender.pos, createItem('gold', lost));
+        dropItem(ctx, defender.pos, createItem('gold', lost));
       }
     }
     // CursePersonification.attackProc: each blow throws its victim back a step, if there is room.
@@ -201,8 +201,17 @@ const ELEMENTAL: ReadonlySet<string> = new Set(['poison', 'burning', 'lightning'
 
 /** Shopkeeper.flee: attacked, he vanishes, and his wares with him. */
 function shopkeeperFlees(ctx: Ctx, keeper: Mob): void {
-  ctx.floor.heaps = ctx.floor.heaps.filter((heap) => heap.kind !== 'forSale');
-  ctx.floor.mobs.splice(ctx.floor.mobs.indexOf(keeper), 1);
+  // Enchantment damage can have chased the keeper away before the blow itself.
+  const index = ctx.floor.mobs.indexOf(keeper);
+  if (index < 0) return;
+  ctx.floor.heaps = ctx.floor.heaps.filter((heap) => {
+    if (heap.kind !== 'forSale') return true;
+    // Older runs could have loose items under the one ware on display.
+    heap.items.shift();
+    heap.kind = 'heap';
+    return heap.items.length > 0;
+  });
+  ctx.floor.mobs.splice(index, 1);
   leaveCell(ctx.world, ctx.level, ctx.depth, keeper.pos);
   ctx.effects.push({ type: 'shopkeeperFled', depth: ctx.depth, mob: keeper.id, pos: keeper.pos });
 }
@@ -391,7 +400,7 @@ function mobDied(ctx: Ctx, mob: Mob, by?: string): void {
   // a flier slain over a chasm drops them through it).
   if (mob.item) landItem(ctx, mob.pos, mob.item);
   // FetidRat.die: its skull, for the sad ghost.
-  if (mob.kind === 'fetidRat') dropItem(ctx.floor, mob.pos, createItem('quest.skull'));
+  if (mob.kind === 'fetidRat') dropItem(ctx, mob.pos, createItem('quest.skull'));
   for (const item of mob.loot ?? []) landItem(ctx, mob.pos, item);
 
   // Mob.dropLoot, unless the party has outgrown the monster.
@@ -424,15 +433,15 @@ function mobDied(ctx: Ctx, mob: Mob, by?: string): void {
     if (mob.kind === 'yog') {
       if (level.map[level.exit] === T.LOCKED_EXIT) level.map[level.exit] = T.UNLOCKED_EXIT;
     } else {
-      dropItem(ctx.floor, mob.pos, { ...createItem('key.skeleton'), depth: ctx.depth });
+      dropItem(ctx, mob.pos, { ...createItem('key.skeleton'), depth: ctx.depth });
     }
     ctx.effects.push({ type: 'yell', depth: ctx.depth, mob: mob.id, kind: mob.kind, line: 'death' });
     ctx.effects.push({ type: 'bossSlain', depth: ctx.depth, kind: mob.kind });
     // King.die: the armour kit.
-    if (mob.kind === 'king') dropItem(ctx.floor, mob.pos, createItem('kit.armor'));
+    if (mob.kind === 'king') dropItem(ctx, mob.pos, createItem('kit.armor'));
     // Tengu.die: a Tome of Mastery, here one for every hero who has not mastered yet.
     if (mob.kind === 'tengu') {
-      for (const hero of ctx.world.heroes) if (!hero.subclass) dropItem(ctx.floor, mob.pos, createItem('tome.mastery'));
+      for (const hero of ctx.world.heroes) if (!hero.subclass) dropItem(ctx, mob.pos, createItem('tome.mastery'));
     }
   }
 }
@@ -507,9 +516,12 @@ function heroDied(ctx: Ctx, hero: Hero): void {
   // DewVial.autoDrink: a full dew vial is emptied to heal the hero's wounds at the last moment.
   const vial = hero.items.find((item) => item.kind === 'vial' && (item.volume ?? 0) >= DEW_VIAL_VOLUME);
   if (vial) {
+    // Excess damage from this blow must not consume both the vial and an ankh.
+    hero.hp = 0;
+    hero.killedBy = null;
     drinkFromVial(ctx, hero, vial);
     ctx.effects.push({ type: 'vialSaved', hero: hero.id });
-    if (isAlive(hero)) return;
+    return;
   }
   if (hero.items.some((item) => item.kind === 'ankh')) {
     resurrect(ctx, hero);
@@ -527,6 +539,18 @@ function heroDied(ctx: Ctx, hero: Hero): void {
   }
 }
 
+/** A fresh start after death, by an ankh or a companion reaching a new depth. */
+export function clearDeathState(hero: Hero): void {
+  delete hero.plan;
+  Object.assign(hero, {
+    killedBy: null, intent: null, regen: 0, hunger: 0, hungerTime: 0, ooze: -1,
+    poison: 0, burning: 0, paralysed: 0, rooted: 0, slowed: 0, weakened: 0, crippled: 0,
+    charmed: 0, charmedBy: null, deferred: 0, blind: 0, bleeding: 0, dizzy: 0,
+    levitating: 0, marked: 0, combo: 0, comboUntil: 0,
+    earthroot: null, sungrass: -1, sungrassTime: 0,
+  });
+}
+
 /**
  * Hero.resurrect, with an ankh: back on their feet at the stairs (or where
  * they fell, on a boss's level), whole and
@@ -536,17 +560,16 @@ function heroDied(ctx: Ctx, hero: Hero): void {
 function resurrect(ctx: Ctx, hero: Hero): void {
   const { world, level, depth } = ctx;
   hero.items = hero.items.filter((item) => ['key', 'quest', 'tome'].includes(itemDef(item.kind).category));
-  Object.assign(hero, {
-    hp: hero.ht, gold: 0, exp: 0, killedBy: null, intent: null, ooze: -1, poison: 0, burning: 0, paralysed: 0, rooted: 0,
-    slowed: 0, weakened: 0, crippled: 0, charmed: 0, charmedBy: null, hunger: 0, deferred: 0, blind: 0, bleeding: 0, dizzy: 0,
-    levitating: 0,
-  });
+  clearDeathState(hero);
+  hero.gold = hero.exp = 0;
   // On a boss's level the hero gets up where they fell: the stairs may be sealed off from the fight.
   if (!isBossDepth(depth)) {
     leaveCell(world, level, depth, hero.pos);
     hero.pos = freeCellNear(world, level, depth, level.entrance);
     enterCell(level, hero.pos);
   }
+  // Only count the hero as occupying a cell once they have actually risen.
+  hero.hp = hero.ht;
   observe(world, hero);
   ctx.effects.push({ type: 'resurrected', hero: hero.id });
 }

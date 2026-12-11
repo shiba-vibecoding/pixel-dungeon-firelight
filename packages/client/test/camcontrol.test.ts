@@ -9,6 +9,21 @@ import { boxOf, CamControl, type CamInput, type CamState, type Pt } from '../src
 const TILE = 16;
 const FRAME = 16;
 
+it('a lost pinch on suspend cannot freeze the next tap or zoom', () => {
+  const { cam, t } = new Rig();
+  cam.pointerDown(1, 200, 400, t);
+  cam.pointerDown(2, 400, 400, t);
+  cam.pointerMove(2, 450, 400, t + 10);
+  cam.cancelTouches();
+  expect(cam.touching).toBe(false);
+  expect(cam.pointerUp(2, 450, 400, t + 20)).toBeNull();
+  cam.pointerDown(3, 300, 400, t + 40);
+  expect(cam.pointerUp(3, 300, 400, t + 50)).toEqual({ x: 300, y: 400 });
+  cam.pointerDown(4, 300, 400, t + 60);
+  cam.cancelTouches();
+  expect(cam.pointerUp(4, 300, 400, t + 70)).toBeNull();
+});
+
 class Rig {
   cam: CamControl;
   t = 1000;

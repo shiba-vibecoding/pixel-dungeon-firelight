@@ -88,7 +88,7 @@ function placeFish(ctx: Ctx): void {
     }
   }
   const pos = randomRespawnCell(ctx.rng, ctx.world, ctx.level, (cell) => !ctx.floor.heaps.some((h) => h.pos === cell));
-  if (pos !== -1) dropItem(ctx.floor, pos, createItem('quest.fish'));
+  if (pos !== -1) dropItem(ctx, pos, createItem('quest.fish'));
 }
 
 /** Wandmaker.Quest: the rotberry grows somewhere on his level, out of the hero's sight if it can. */
@@ -149,7 +149,7 @@ export function wandFromWandmaker(ctx: Ctx, hero: Hero, choice: 'battle' | 'util
   const wand = quest[choice];
   // WndWandmaker: the wand given is known through and through.
   identify(ctx.world, wand);
-  if (!collect(hero, wand)) dropItem(ctx.floor, hero.pos, wand);
+  if (!collect(hero, wand)) dropItem(ctx, hero.pos, wand);
   ctx.effects.push({ type: 'pickedUp', hero: hero.id, item: wand });
   quest.done = true;
   ctx.floor.mobs = ctx.floor.mobs.filter((mob) => mob.kind !== 'wandmaker');

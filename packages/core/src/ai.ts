@@ -864,6 +864,23 @@ export function randomRespawnCell(rng: Rng, world: World, level: Level, hidden: 
   return randomCell(rng, free);
 }
 
+/** Random teleports must not carry a boss or a hero through an arena's sealed door.
+ * The exit key drops on the boss's side; crossing that seal can strand the party forever. */
+export function randomTeleportCell(ctx: Ctx, from: number, allowed: (cell: number) => boolean = () => true): number {
+  const { rng, world, level } = ctx;
+  const door = level.arenaDoor;
+  if (door === undefined || canEnter(level, door)) return randomRespawnCell(rng, world, level, allowed);
+  const reachable = new Set([from]);
+  // Set iteration visits new entries once. Occupants are temporary, so only terrain blocks the flood.
+  for (const cell of reachable) {
+    for (const n of NEIGHBOURS8) {
+      const next = cell + n;
+      if (!reachable.has(next) && canEnter(level, next)) reachable.add(next);
+    }
+  }
+  return randomRespawnCell(rng, world, level, (cell) => reachable.has(cell) && allowed(cell));
+}
+
 const nMobs = (rng: Rng, depth: number): number => 2 + (depth % 5) + rng.int(3);
 
 const nextMobId = (world: World): string => `#${++world.nextId}`;

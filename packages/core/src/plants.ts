@@ -1,5 +1,5 @@
 import { type Hero, isAlive, MOBS } from './actors';
-import { randomRespawnCell } from './ai';
+import { randomTeleportCell } from './ai';
 import { charAt, type Char, type Ctx, dropItem, enterCell, heroesOn, isHero, leaveCell } from './floor';
 import { createItem, ItemGenerator, type ItemKind } from './items';
 import { distance, LENGTH } from './level/geometry';
@@ -43,8 +43,8 @@ const DIZZY_TURNS = 10;
 function witherDrops(ctx: Ctx, pos: number, hero: Hero | null): void {
   if (hero?.subclass !== 'warden') return;
   const { rng, depth } = ctx;
-  if (rng.int(5) === 0) dropItem(ctx.floor, pos, new ItemGenerator(rng, depth).of('seed'));
-  if (rng.int(5) === 0) dropItem(ctx.floor, pos, createItem('dew'));
+  if (rng.int(5) === 0) dropItem(ctx, pos, new ItemGenerator(rng, depth).of('seed'));
+  if (rng.int(5) === 0) dropItem(ctx, pos, createItem('dew'));
 }
 
 /**
@@ -124,7 +124,7 @@ export function stepOnPlant(ctx: Ctx, who: Char | null, pos: number): void {
     case 'fadeleaf': {
       // The one who stepped on it is carried off somewhere else on the level.
       if (!who) break;
-      const to = randomRespawnCell(rng, world, level, (cell) => cell !== who.pos);
+      const to = randomTeleportCell(ctx, who.pos);
       if (to === -1 || charAt(world, depth, to)) break;
       const from = who.pos;
       who.pos = to;
@@ -138,7 +138,7 @@ export function stepOnPlant(ctx: Ctx, who: Char | null, pos: number): void {
       // Its berries taste like sweet, sweet death: a cloud of toxic gas, roots for whoever stepped on it, and its seed.
       burst(ctx, pos, 'toxic', 2, false, 100);
       if (who && isHero(who)) who.rooted = Math.max(who.rooted, 3);
-      dropItem(ctx.floor, pos, createItem('seed.rotberry'));
+      dropItem(ctx, pos, createItem('seed.rotberry'));
       break;
   }
 }

@@ -41,7 +41,7 @@ export const WORDS = {
     ru()
       ? ['Колодец здоровья: исцелены раны, снят яд, огонь и голод', 'Колодец знания: надетое опознано, карта и тайники уровня раскрыты', 'Колодец перемен: вода ждёт вещь, которую в неё уронят'][water]!
       : ['Well of health: wounds healed, poison, fire and hunger gone', 'Well of awareness: what you wear is known, the level\'s map and secrets are open', 'Well of transmutation: the water waits for an item dropped in'][water]!,
-  transmuted: (from: string, to: string): string => (ru() ? `Колодец перемен: ${from} стал ${to}` : `Well of transmutation: ${from} became ${to}`),
+  transmuted: (from: string, to: string): string => `${ru() ? 'Колодец перемен' : 'Well of transmutation'}: ${from} → ${to}`,
   altarName: ru() ? 'Жертвенный огонь' : 'Sacrificial fire',
   altarHint: ru()
     ? 'Пока огонь горит, к нему сходятся все монстры уровня. Кто постоит в огне, будет отмечен, и если он умрёт, пока метка держится, огонь примет его как жертву. Насытившись, огонь погаснет и оставит свиток уничтожения.'

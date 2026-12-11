@@ -17,6 +17,8 @@ const EN_GLYPHS: Record<Glyph, string> = {
   stench: 'stench', viscosity: 'viscosity', displacement: 'displacement', entanglement: 'entanglement', autoRepair: 'auto-repair',
 };
 
+const points = (score: number): string => `${score} ${score === 1 ? 'point' : 'points'}`;
+
 export const en = {
   gameName: 'Pixel Dungeon: Firelight',
   subtitle: 'Firelight',
@@ -673,7 +675,7 @@ export const en = {
   wellHealth: 'As you take a sip, you feel your wounds heal completely.',
   wellAwareness: 'As you take a sip, knowledge pours into your mind: now you know everything about what you wear, which of the things you carry are cursed, and all the secrets of this level.',
   wellTransmutation: 'The water of this well shimmers strangely. Drop something into it, and see what comes out.',
-  transmuted: (from: string, to: string) => `The water swirls: ${from} turns into ${to}!`,
+  transmuted: (from: string, to: string) => `The water swirls! Before: ${from}. After: ${to}.`,
   colors: ['turquoise', 'crimson', 'azure', 'jade', 'golden', 'magenta', 'charcoal', 'ivory', 'amber', 'bistre', 'indigo', 'silver'],
   unknownPotion: (color: string) => `${color} potion`,
   unknownScroll: (rune: string) => `scroll "${rune}"`,
@@ -783,8 +785,8 @@ export const en = {
   loading: 'Loading…',
   boardOffline: 'The leaderboard is unavailable right now.',
   shareResult: 'Share the result',
-  shareText: (score: number, depth: number) => `Daily dungeon: ${score} points, depth ${depth}. Can you beat it?`,
-  shareTextRun: (score: number, depth: number) => `Pixel Dungeon: Firelight — ${score} points, depth ${depth}. Can you go deeper?`,
+  shareText: (score: number, depth: number) => `Daily dungeon: ${points(score)}, depth ${depth}. Can you beat it?`,
+  shareTextRun: (score: number, depth: number) => `Pixel Dungeon: Firelight — ${points(score)}, depth ${depth}. Can you go deeper?`,
   depthShort: (n: number) => `d${n}`,
   plateClicks: 'A hidden pressure plate clicks!',
   traps: {

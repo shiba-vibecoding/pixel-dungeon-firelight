@@ -42,10 +42,18 @@ export function subImageSupported(renderer: WebGLRenderer): boolean {
   try {
     const gl = renderer.getContext() as WebGL2RenderingContext;
     if (typeof gl.texStorage2D === 'function' && typeof gl.readPixels === 'function') {
-      while (gl.getError() !== gl.NO_ERROR) { /* clear what was there */ }
+      // This is an optional optimisation. A lost context or a driver reporting a sticky error
+      // must never keep the game's main thread in a getError loop.
+      if (gl.getError() !== gl.NO_ERROR) {
+        verdicts.set(renderer, false);
+        return false;
+      }
+      const was = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
       const tex = gl.createTexture();
-      const fbo = gl.createFramebuffer();
-      if (tex && fbo) {
+      let fbo: WebGLFramebuffer | null = null;
+      try {
+        fbo = gl.createFramebuffer();
+        if (!tex || !fbo) throw new Error('Cannot allocate the texture probe');
         renderer.state.bindTexture(gl.TEXTURE_2D, tex);
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
@@ -56,7 +64,6 @@ export function subImageSupported(renderer: WebGLRenderer): boolean {
         // Rows of the block, top first: (10, 20, 30, 255) (40, 50, 60, 255) over (70, 80, 90, 255) (100, 110, 120, 255).
         const block = new Uint8Array([10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255]);
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 1, 1, 2, 2, gl.RGBA, gl.UNSIGNED_BYTE, block);
-        const was = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
         gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
         const px = new Uint8Array(4);
@@ -67,11 +74,12 @@ export function subImageSupported(renderer: WebGLRenderer): boolean {
         };
         // Flipped, the block's last row is the lower one: (1, 1) is (70, 80, 90), (2, 2) is (40, 50, 60); outside it nothing was written.
         if (ok) ok = at(1, 1).join() === '70,80,90,255' && at(2, 2).join() === '40,50,60,255' && at(1, 2).join() === '10,20,30,255' && at(0, 0).join() === '0,0,0,0' && at(3, 3).join() === '0,0,0,0';
-        gl.bindFramebuffer(gl.FRAMEBUFFER, was);
-        gl.deleteFramebuffer(fbo);
-        gl.deleteTexture(tex);
-        renderer.state.unbindTexture();
         known = ok && gl.getError() === gl.NO_ERROR;
+      } finally {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, was);
+        if (fbo) gl.deleteFramebuffer(fbo);
+        if (tex) gl.deleteTexture(tex);
+        renderer.state.unbindTexture();
       }
     }
   } catch {

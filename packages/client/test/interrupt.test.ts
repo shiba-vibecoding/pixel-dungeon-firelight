@@ -1,10 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { type HeldKey, interruptWalk, tookDamage, vitalsOf, type Walking } from '../src/interrupt';
+import { type HeldKey, interruptWalk, releaseKey, tookDamage, vitalsOf, type Walking } from '../src/interrupt';
 
 const walking = (over: Partial<Walking> = {}): Walking => ({
   queue: [], chase: null, stairs: null, pickup: false, resting: false, open: null, ...over,
 });
 const idle = (): HeldKey => ({ code: '', striding: false });
+
+it('cancels the stride once on focus loss even before the room has acknowledged it', () => {
+  const held = { code: 'ArrowLeft', striding: true };
+  expect(releaseKey(held)).toBe(true);
+  expect(held).toEqual(idle());
+  expect(releaseKey(held)).toBe(false);
+  held.striding = true;
+  expect(interruptWalk(walking(), held)).toBe(true);
+  expect(held).toEqual(idle());
+});
 
 describe('Hero.interrupt: what stops the hero\'s plan', () => {
   it('health lost on the same floor is damage, from whatever source; health gained or a new floor is not', () => {

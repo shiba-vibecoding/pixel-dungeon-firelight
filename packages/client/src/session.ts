@@ -193,30 +193,32 @@ export function soloSession(
   const finished = (): boolean => Boolean(session.world?.over) && !(check && check.log.length > 0);
   /** Writes the whole run now. */
   const snapshotNow = (): void => {
-    if (!keeper || superseded) return;
+    if (!keeper || superseded || (lease && !lease.held())) return;
+    clearTimeout(snapTimer);
+    snapTimer = 0;
     if (finished()) keeper.drop();
     else if (!keeper.snapshot(session.world!, check)) failed();
   };
   /** A change that has no action to show for it (a run renewed, the server's copy taken): the whole run, now. */
   const save = snapshotNow;
   let snapTimer = 0;
-  /** Live turns have no action to journal: the whole run is written soon after. */
+  /** Live turns have no action to journal. Keep the first deadline even during a continuous walk. */
   const saveSoon = (): void => {
-    if (!keeper) return;
-    clearTimeout(snapTimer);
+    if (!keeper || snapTimer) return;
     snapTimer = window.setTimeout(snapshotNow, 300);
   };
   /** Leaving the app (Telegram closed or sent to the background, the page going, the browser freezing it) must not lose the last moves: they are already in the journal, and now the server hears of them. */
   const leave = (reason: string): void => {
     if (closed || superseded) return;
     // (A folding viewport is not yet a going: the server is told, the storage left as it is.)
-    if (reason !== 'viewport' && keeper?.pending) snapshotNow();
+    if (reason !== 'viewport' && (keeper?.pending || snapTimer)) snapshotNow();
     void syncNow(true);
   };
   const supersede = (kind: 'window' | 'device'): void => {
     if (superseded || closed) return;
     superseded = kind;
     clearTimeout(snapTimer);
+    snapTimer = 0;
     clearTimeout(syncTimer);
     dispatchEvent(new CustomEvent('pd-superseded', { detail: kind }));
   };
@@ -245,11 +247,12 @@ export function soloSession(
     syncTimer = window.setTimeout(() => void syncNow(), delay);
   };
   const syncNow = async (keepalive = false): Promise<void> => {
-    if (!check || closed || superseded || (check.log.length === 0 && !verify)) return;
+    if (!check || closed || superseded || (check.log.length === 0 && !verify) || (lease && !lease.held())) return;
     if (keepalive ? keepaliveOut : inflight > 0) return;
     clearTimeout(syncTimer);
     inflight++;
     if (keepalive) keepaliveOut = true;
+    const source = check;
     const meta = { ...check.meta };
     const batch = check.log.slice(0, keepalive ? Math.min(SYNC_MAX, 150) : SYNC_MAX);
     const whole = batch.length === check.log.length;
@@ -262,7 +265,14 @@ export function soloSession(
       if (keepalive) keepaliveOut = false;
     }
     // Another run took the slot meanwhile (a restart): this answer is of no use. Nor is it once the session is closed or stands aside.
-    if (closed || superseded || !check || check.meta.id !== meta.id) return;
+    if (closed || superseded || check !== source || (lease && !lease.check())) return;
+    // Keepalive may overlap an ordinary sync. A late failure cannot undo a
+    // receipt, and an older reply must not replace a more recent server copy.
+    if (check.meta.seq > meta.seq && (typeof reply === 'string' ||
+      (reply.run?.id === meta.id && (reply.seq < check.meta.seq || (reply.seq === check.meta.seq && reply.reason === 'out of step'))))) {
+      if (check.log.length) syncSoon(0);
+      return;
+    }
     if (reply === 'offline') {
       // The server cannot be reached: the moves stay in the log (kept on the device with the run), and are sent
       // again after 2, 4, 8... seconds up to a minute, or at once when the network comes back or the player asks.
@@ -295,6 +305,16 @@ export function soloSession(
       check = null;
       settleWaiters(null);
       save();
+      return;
+    }
+    if (
+      keepalive && reply.reason === 'out of step' && reply.run?.id === meta.id && reply.seq > meta.seq + batch.length &&
+      reply.seq <= check.meta.seq + Math.min(check.log.length, SYNC_MAX)
+    ) {
+      // A receipt for a larger batch was lost, or the overlapping request
+      // reached the server first. Retry with the full batch so the server
+      // can skip the accepted prefix and verify the still-unsent moves.
+      syncSoon(0);
       return;
     }
     if (!reply.world && reply.seq === meta.seq && batch.length > 0) {
@@ -389,7 +409,7 @@ export function soloSession(
           // The end goes at once (its place on the boards is awaited); a new depth soon; else in batches.
           const world = session.world!;
           if (world.over) void syncNow();
-          else syncSoon(check.log.length >= SYNC_BATCH ? 0 : heroById(world, 'me')?.depth !== depth ? 500 : SYNC_DELAY_MS);
+          else if (!retryMs) syncSoon(check.log.length >= SYNC_BATCH ? 0 : heroById(world, 'me')?.depth !== depth ? 500 : SYNC_DELAY_MS);
         }
       } else {
         // Refused: let the player know why, where that is worth saying.
@@ -413,6 +433,8 @@ export function soloSession(
             restartWorld(session.world!, newSeed());
           }
           answer = null;
+          offline = false;
+          retryMs = 0;
           pending = [];
           session.generation++;
           save();
@@ -439,7 +461,7 @@ export function soloSession(
       clearTimeout(syncTimer);
       clearTimeout(snapTimer);
       // (The journal already holds every move: the snapshot is only to keep the next start short.)
-      if (!superseded && keeper?.pending) snapshotNow();
+      if (!superseded && (keeper?.pending || snapTimer)) snapshotNow();
       offLeave();
       document.removeEventListener('visibilitychange', shown);
       removeEventListener('online', back);

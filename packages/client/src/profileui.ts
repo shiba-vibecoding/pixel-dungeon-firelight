@@ -1,11 +1,11 @@
 import type { Profile } from './checked';
 import { compete, loadCompete, tierOf } from './compete';
 import { art, competeShell, lastArmor, lastWeapon, nameNode, number, stage, titleBadge, tx, txn, wide } from './compete-ui';
-import { lang } from './i18n';
+import { lang, t } from './i18n';
 import { ladder } from './leagueui';
 import { cosmetics } from './cosmetics';
 import { myLook } from './herocard';
-import { t } from './i18n';
+import { trophyText } from './rankui';
 import { button, el, type ShareChoice, show, sprites } from './screens';
 import { rankIcon, trophyKind } from './trophyicons';
 
@@ -87,8 +87,8 @@ function build(options: ProfileOptions, shell: ReturnType<typeof competeShell>):
   if (shelf.length > 0) {
     const row = el('div', { className: 'fl-shelf' });
     for (const trophy of shelf.slice(0, 12)) {
-      const [kind = '', when = ''] = trophy.board.split(':');
-      row.append(el('span', { title: `${kind} ${when}` }, rankIcon(trophyKind(trophy.board, trophy.place), { big: true }), `${t.ranked.trophyBoard[kind] ?? kind} #${trophy.place}`));
+      const [kind = ''] = trophy.board.split(':');
+      row.append(el('span', { title: trophyText(trophy) }, rankIcon(trophyKind(trophy.board, trophy.place), { big: true }), `${t.ranked.trophyBoard[kind] ?? kind} #${trophy.place}`));
     }
     main.append(section(tx('trophies'), null, row));
   }

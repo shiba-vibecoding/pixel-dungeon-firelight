@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   act, type Action, addHero, adjacent, canEnter, charAt, createItem, createMob, createWorld, type Effect, findPath,
-  floorAt, heroById, isAlive, levelAt, type Mob, type MobKind, NEIGHBOURS8, RoomType, T, WIDTH, type World,
+  floorAt, heroById, isAlive, levelAt, type Mob, type MobKind, NEIGHBOURS8, Rng, RoomType, T, WIDTH, type World,
 } from '../src/index';
+import { attack } from '../src/combat';
+import type { Ctx } from '../src/floor';
 import { botAction, checkInvariants, pacify, skeletonKey } from './helpers';
 
 /** A hero on the given depth with no monsters around, ready to meet one. */
@@ -271,6 +273,64 @@ describe('the shop on depth 6', () => {
     expect(talk.ok && talk.effects).toEqual([{ type: 'shop', hero: 'p' }]);
   });
 
+  it('a dropped item remains free to pick up next to a display, even when the shop closes', () => {
+    const { world, keeper } = shopWorld(6);
+    const floor = floorAt(world, 6);
+    const level = levelAt(world, 6);
+    const hero = heroById(world, 'p')!;
+    const shelf = floor.heaps.find((h) => h.kind === 'forSale')!;
+    const key = { ...createItem('key.iron'), depth: 6 };
+    hero.pos = shelf.pos;
+    hero.items = [key];
+    expect(act(world, 'p', { type: 'drop', item: 0 }).ok).toBe(true);
+    expect(shelf.items).toHaveLength(1);
+    const landed = floor.heaps.find((h) => h.items.includes(key))!;
+    expect(landed.kind).toBe('heap');
+    expect(canEnter(level, landed.pos)).toBe(true);
+    expect(adjacent(landed.pos, shelf.pos)).toBe(true);
+    const ctx: Ctx = { world, floor, level, depth: 6, rng: new Rng(floor.rng), effects: [] };
+    attack(ctx, hero, keeper);
+    expect(floor.heaps).toContain(landed);
+    hero.pos = landed.pos;
+    expect(act(world, 'p', { type: 'pickup' }).ok).toBe(true);
+    expect(hero.items).toContain(key);
+  });
+
+  it('an enchanted hit cannot make a shopkeeper flee twice and delete an unrelated monster', () => {
+    const { world, keeper } = shopWorld(6);
+    const floor = floorAt(world, 6);
+    const level = levelAt(world, 6);
+    const hero = heroById(world, 'p')!;
+    const rat = besides(world, 'rat');
+    const ctx: Ctx = { world, floor, level, depth: 6, rng: Rng.seeded(1), effects: [] };
+    const boomerang = { ...createItem('missile.boomerang', 1, 15), enchant: 'fire' as const };
+    expect(attack(ctx, hero, keeper, { attack: 100000, damage: [3, 5], weapon: boomerang })).toBe(true);
+    expect(ctx.effects.some((e) => e.type === 'enchanted')).toBe(true);
+    expect(ctx.effects.filter((e) => e.type === 'shopkeeperFled')).toHaveLength(1);
+    expect(floor.mobs).toEqual([rat]);
+  });
+
+  it('recovers loose items under wares from older saves after a purchase or the keeper leaving', () => {
+    const { world, keeper } = shopWorld(6);
+    const floor = floorAt(world, 6);
+    const hero = heroById(world, 'p')!;
+    const [first, second] = floor.heaps.filter((h) => h.kind === 'forSale');
+    const key = { ...createItem('key.iron'), depth: 6 };
+    const ring = createItem('ring.haste');
+    first!.items.push(key);
+    second!.items.push(ring);
+    hero.pos = first!.pos;
+    hero.gold = 5000;
+    expect(act(world, 'p', { type: 'buy' }).ok).toBe(true);
+    expect(first).toMatchObject({ kind: 'heap', items: [key] });
+    expect(act(world, 'p', { type: 'pickup' }).ok).toBe(true);
+    expect(hero.items).toContain(key);
+    const ctx: Ctx = { world, floor, level: levelAt(world, 6), depth: 6, rng: new Rng(floor.rng), effects: [] };
+    attack(ctx, hero, keeper);
+    expect(floor.heaps).toContain(second);
+    expect(second).toMatchObject({ kind: 'heap', items: [ring] });
+  });
+
   it('the shopkeeper vanishes with his wares when attacked', () => {
     const { world, keeper } = shopWorld(6);
     const hero = heroById(world, 'p')!;
@@ -286,6 +346,53 @@ describe('the shop on depth 6', () => {
 });
 
 describe("Tengu's prison", () => {
+  function sealedArena() {
+    const world = at(10, 4);
+    const hero = heroById(world, 'p')!;
+    const level = levelAt(world, 10);
+    const floor = floorAt(world, 10);
+    const arena = level.rooms.find((room) => room.type === RoomType.BOSS_EXIT)!;
+    const inside = (cell: number): boolean =>
+      cell % WIDTH > arena.left && cell % WIDTH < arena.right &&
+      Math.trunc(cell / WIDTH) > arena.top && Math.trunc(cell / WIDTH) < arena.bottom;
+    const pos = (arena.left + 2) + (arena.top + 2) * WIDTH;
+    Object.assign(hero, { pos, hp: 1000, ht: 1000 });
+    const boss = createMob('#tengu', 'tengu', pos + 1, 'hunting', 10);
+    floor.arenaEntered = true;
+    floor.mobs.push(boss);
+    expect(level.map[level.arenaDoor!]).toBe(T.LOCKED_DOOR);
+    return { world, hero, boss, inside };
+  }
+
+  it('a wand cannot send Tengu and the only key out of a sealed arena', () => {
+    const { world, hero, boss, inside } = sealedArena();
+    hero.items = [createItem('wand.teleportation')];
+    const from = boss.pos;
+    expect(act(world, 'p', { type: 'zap', item: 0, target: from }).ok).toBe(true);
+    expect(boss.pos).not.toBe(from);
+    expect(inside(boss.pos)).toBe(true);
+  });
+
+  it('reopens a sealed arena from an older save if Tengu is already on the other side', () => {
+    const { world, hero, boss } = sealedArena();
+    const level = levelAt(world, 10);
+    boss.pos = level.entrance;
+    const result = act(world, 'p', { type: 'move', to: hero.pos + 1 });
+    expect(result.ok && result.effects).toContainEqual({ type: 'arena', depth: 10, sealed: false });
+    expect(level.map[level.arenaDoor!]).toBe(T.DOOR);
+    expect(floorAt(world, 10).mobs).toEqual([boss]);
+  });
+
+  it('a teleportation scroll never strands a hero on the wrong side of the arena door', () => {
+    const { world, hero, inside } = sealedArena();
+    hero.blind = 4;
+    hero.items = [createItem('scroll.teleportation')];
+    const from = hero.pos;
+    expect(act(world, 'p', { type: 'use', item: 0 }).ok).toBe(true);
+    expect(hero.pos).not.toBe(from);
+    expect(inside(hero.pos)).toBe(true);
+  });
+
   /** A strong scripted hero: to the key, through the arena door, Tengu, then the exit. */
   function bossAction(world: World): Action {
     const hero = heroById(world, 'p')!;

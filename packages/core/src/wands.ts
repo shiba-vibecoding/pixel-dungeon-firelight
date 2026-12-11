@@ -1,9 +1,9 @@
 import { effectiveLevel } from './wear';
 import { createMob, type Hero, isAlive, type Mob, MOBS, ringBonus } from './actors';
-import { ballistica, randomRespawnCell } from './ai';
+import { ballistica, randomTeleportCell } from './ai';
 import { hurt } from './combat';
 import { charAt, type Ctx, enterCell, isHero, isPassable, isWater, leaveCell } from './floor';
-import { collect } from './inventory';
+import { collectHeap } from './inventory';
 import { type Item, magicMissileDamage } from './items';
 import { distance, LENGTH, NEIGHBOURS8 } from './level/geometry';
 import { F, hasFlag, T } from './level/terrain';
@@ -119,7 +119,7 @@ export function zapWand(ctx: Ctx, hero: Hero, wand: Item, target: number): void 
       fx(end, 'teleport');
       const victim = mobAt(ctx, end);
       if (!victim || victim.state === 'passive') return;
-      const pos = randomRespawnCell(rng, world, level, () => true);
+      const pos = randomTeleportCell(ctx, victim.pos);
       if (pos === -1) return;
       const from = victim.pos;
       victim.pos = pos;
@@ -243,13 +243,7 @@ export function zapWand(ctx: Ctx, hero: Hero, wand: Item, target: number): void 
           ctx.effects.push({ type: 'opened', depth, pos: cell, heap: heap.kind });
           heap.kind = 'heap';
         } else if (heap.kind === 'heap') {
-          // Into the pack, all of it that fits.
-          heap.items = heap.items.filter((item) => {
-            if (!collect(hero, item)) return true;
-            ctx.effects.push({ type: 'pickedUp', hero: hero.id, item });
-            return false;
-          });
-          if (heap.items.length === 0) ctx.floor.heaps.splice(ctx.floor.heaps.indexOf(heap), 1);
+          collectHeap(ctx, hero, heap);
         }
       }
       return;

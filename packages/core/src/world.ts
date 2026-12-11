@@ -5,7 +5,7 @@ import {
   awareness, createHero, createMob, type Hero, heroAttackDelay, type HeroClass, heroSpeed, hungerGrowth, hungerStep, HUNGRY, isAlive,
   isShopkeeper, isStarving, type Mob, type PlayerInfo, ringBonus, STARVING,
 } from './actors';
-import { attack, CRIPPLE_TURNS, hurt } from './combat';
+import { attack, clearDeathState, CRIPPLE_TURNS, hurt } from './combat';
 import {
   canEnter, type Char, charAt, type Ctx, dropItem, type Effect, enterCell, exploredCells, type Floor, freeCellNear, heroesOn,
   heroView, isPassable, isWater, leaveCell, observe,
@@ -1126,6 +1126,32 @@ function wholeParty(world: World, depth: number, through: (pos: number) => boole
   return world.heroes.filter(isAlive).every((hero) => hero.depth === depth && through(hero.pos));
 }
 
+/** Seal only with the living boss AND the whole party inside. A previous version
+ * allowed teleports across the seal: let a stranded party rejoin the fight. */
+function updateArenaDoor(ctx: Ctx, kind: 'tengu' | 'dm300' | 'king', inside: (cell: number) => boolean): void {
+  const { floor, level, world, depth } = ctx;
+  const boss = floor.mobs.find((mob) => mob.kind === kind);
+  if (!boss) return; // A locked prison door before the encounter still needs its iron key.
+  const door = level.arenaDoor!;
+  const seal = kind === 'dm300' ? T.WALL : T.LOCKED_DOOR;
+  const sealed = inside(boss.pos) && wholeParty(world, depth, inside);
+  if ((level.map[door] === seal) === sealed) return;
+  level.map[door] = sealed ? seal : T.DOOR;
+  ctx.effects.push({ type: 'arena', depth, sealed });
+}
+
+/** Keep the usual random spawn and its RNG stream. Only after retries are exhausted
+ * use the first free floor tile in the arena, even if it is in sight. Never consume
+ * the encounter flag without spawning the boss: it carries the only way forward. */
+function bossCell(ctx: Ctx, pos: number, inArena: (cell: number) => boolean): number {
+  if (pos === -1) {
+    pos = ctx.level.map.findIndex((_, cell) =>
+      inArena(cell) && isPassable(ctx.level, cell) && !charAt(ctx.world, ctx.depth, cell));
+  }
+  if (pos !== -1) ctx.floor.arenaEntered = true;
+  return pos;
+}
+
 /**
  * PrisonBossLevel.press: Tengu appears when the first hero sets foot in the
  * arena, and the door locks once the whole party on the depth is inside.
@@ -1138,12 +1164,12 @@ function enterArena(ctx: Ctx, hero: Hero): void {
     cellX(pos) > arena.left && cellX(pos) < arena.right && cellY(pos) > arena.top && cellY(pos) < arena.bottom;
   if (!floor.arenaEntered) {
     if (!inside(hero.pos)) return;
-    floor.arenaEntered = true;
     let pos = -1;
     for (let attempt = 0; attempt < 200 && pos === -1; attempt++) {
       const cell = rng.intBetween(arena.left + 1, arena.right) + rng.intBetween(arena.top + 1, arena.bottom) * WIDTH;
       if (cell !== hero.pos && isPassable(level, cell) && !charAt(world, depth, cell)) pos = cell;
     }
+    pos = bossCell(ctx, pos, inside);
     if (pos === -1) return;
     const tengu = scaleMob(world, createMob(`#${++world.nextId}`, 'tengu', pos, 'hunting', floor.now));
     Object.assign(tengu, { enemy: hero.id, target: hero.pos, enemySeen: true });
@@ -1152,12 +1178,7 @@ function enterArena(ctx: Ctx, hero: Hero): void {
     ctx.effects.push({ type: 'noticed', depth, mob: tengu.id });
     ctx.effects.push({ type: 'yell', depth, mob: tengu.id, kind: 'tengu', line: 'notice', hero: hero.id });
   }
-  const fighting = floor.mobs.some((mob) => mob.kind === 'tengu');
-  const door = level.arenaDoor!;
-  if (fighting && level.map[door] !== T.LOCKED_DOOR && wholeParty(world, depth, inside)) {
-    level.map[door] = T.LOCKED_DOOR;
-    ctx.effects.push({ type: 'arena', depth, sealed: true });
-  }
+  updateArenaDoor(ctx, 'tengu', inside);
 }
 
 /**
@@ -1173,13 +1194,13 @@ function enterLair(ctx: Ctx, hero: Hero): void {
     cellX(pos) < room.left || cellX(pos) > room.right || cellY(pos) < room.top || cellY(pos) > room.bottom;
   if (!floor.arenaEntered) {
     if (!outside(hero.pos)) return;
-    floor.arenaEntered = true;
     const seen = heroView(world, hero);
     let pos = -1;
     for (let attempt = 0; attempt < 500 && pos === -1; attempt++) {
       const cell = rng.int(LENGTH);
       if (isPassable(level, cell) && outside(cell) && !seen[cell] && !charAt(world, depth, cell)) pos = cell;
     }
+    pos = bossCell(ctx, pos, outside);
     if (pos === -1) return;
     const dm300 = scaleMob(world, createMob(`#${++world.nextId}`, 'dm300', pos, 'hunting', floor.now));
     Object.assign(dm300, { enemy: hero.id, target: hero.pos });
@@ -1187,12 +1208,7 @@ function enterLair(ctx: Ctx, hero: Hero): void {
     enterCell(level, pos);
     ctx.effects.push({ type: 'yell', depth, mob: dm300.id, kind: 'dm300', line: 'notice', hero: hero.id });
   }
-  const fighting = floor.mobs.some((mob) => mob.kind === 'dm300');
-  const door = level.arenaDoor!;
-  if (fighting && level.map[door] !== T.WALL && wholeParty(world, depth, outside)) {
-    level.map[door] = T.WALL;
-    ctx.effects.push({ type: 'arena', depth, sealed: true });
-  }
+  updateArenaDoor(ctx, 'dm300', outside);
 }
 
 /**
@@ -1206,13 +1222,13 @@ function enterThroneHall(ctx: Ctx, hero: Hero): void {
   const inHall = (pos: number): boolean => cellY(pos) < cellY(door);
   if (!floor.arenaEntered) {
     if (!inHall(hero.pos)) return;
-    floor.arenaEntered = true;
     const seen = heroView(world, hero);
     let pos = -1;
     for (let attempt = 0; attempt < 500 && pos === -1; attempt++) {
       const cell = rng.int(LENGTH);
       if (isPassable(level, cell) && inHall(cell) && !charAt(world, depth, cell) && (!seen[cell] || attempt > 20)) pos = cell;
     }
+    pos = bossCell(ctx, pos, inHall);
     if (pos === -1) return;
     const king = scaleMob(world, createMob(`#${++world.nextId}`, 'king', pos, 'hunting', floor.now));
     Object.assign(king, { enemy: hero.id, target: hero.pos, enemySeen: true });
@@ -1220,11 +1236,7 @@ function enterThroneHall(ctx: Ctx, hero: Hero): void {
     enterCell(level, pos);
     ctx.effects.push({ type: 'yell', depth, mob: king.id, kind: 'king', line: 'notice', hero: hero.id });
   }
-  const fighting = floor.mobs.some((mob) => mob.kind === 'king');
-  if (fighting && level.map[door] !== T.LOCKED_DOOR && wholeParty(world, depth, inHall)) {
-    level.map[door] = T.LOCKED_DOOR;
-    ctx.effects.push({ type: 'arena', depth, sealed: true });
-  }
+  updateArenaDoor(ctx, 'king', inHall);
 }
 
 /**
@@ -1235,7 +1247,6 @@ function enterThroneHall(ctx: Ctx, hero: Hero): void {
 function awakenYog(ctx: Ctx, hero: Hero): void {
   const { level, floor, world, depth, rng } = ctx;
   if (floor.arenaEntered || hero.pos === level.entrance) return;
-  floor.arenaEntered = true;
   const broken = breakStairsRoom(level.map);
   level.map[level.entrance] = T.EMPTY_SP;
   for (const cell of [...broken, level.entrance]) ctx.effects.push({ type: 'burnt', depth, pos: cell });
@@ -1246,6 +1257,7 @@ function awakenYog(ctx: Ctx, hero: Hero): void {
     const cell = rng.int(LENGTH);
     if (isPassable(level, cell) && !seen[cell] && !charAt(world, depth, cell)) pos = cell;
   }
+  pos = bossCell(ctx, pos, () => true);
   if (pos === -1) return;
   const yog = scaleMob(world, createMob(`#${++world.nextId}`, 'yog', pos, 'hunting', floor.now));
   Object.assign(yog, { enemy: hero.id, target: hero.pos });
@@ -1273,8 +1285,8 @@ function trample(ctx: Ctx, pos: number, hero?: Hero): void {
   const herbalism = hero ? ringBonus(hero, 'ring.herbalism') : 0;
   // Barren land: the grass sheds nothing at all.
   if (herbalism < 0 || isChallenged(ctx.world, NO_HERBALISM)) return;
-  if (ctx.rng.int(18) <= ctx.rng.int(herbalism + 1)) dropItem(ctx.floor, pos, new ItemGenerator(ctx.rng, ctx.depth).of('seed'));
-  if (ctx.rng.int(6) <= ctx.rng.int(herbalism + 1)) dropItem(ctx.floor, pos, createItem('dew'));
+  if (ctx.rng.int(18) <= ctx.rng.int(herbalism + 1)) dropItem(ctx, pos, new ItemGenerator(ctx.rng, ctx.depth).of('seed'));
+  if (ctx.rng.int(6) <= ctx.rng.int(herbalism + 1)) dropItem(ctx, pos, createItem('dew'));
 }
 
 /** The backpack slot of an iron key for the hero's current depth, or -1. */
@@ -1445,7 +1457,8 @@ function itemsFall(world: World, depth: number): void {
   delete world.floors[depth]!.falling;
   const floor = floorAt(world, depth + 1);
   const rng = new Rng(floor.rng);
-  for (const item of items) dropItem(floor, landingCell(world, depth + 1, rng, false), item);
+  const below = { floor, level: world.levels[depth + 1]! };
+  for (const item of items) dropItem(below, landingCell(world, depth + 1, rng, false), item);
 }
 
 function place(world: World, hero: Hero, level: Level, near: number): void {
@@ -1468,12 +1481,10 @@ function reviveFallen(world: World, depth: number, effects: Effect[]): void {
   for (const fallen of world.heroes) {
     if (isAlive(fallen)) continue;
     // Back on their feet, rid of whatever ailed them.
-    Object.assign(fallen, {
-      hp: Math.max(1, Math.floor(fallen.ht / 2)), depth, intent: null, regen: 0, ooze: -1,
-      poison: 0, burning: 0, paralysed: 0, rooted: 0, slowed: 0, hunger: 0, weakened: 0, crippled: 0, charmed: 0,
-      charmedBy: null, deferred: 0, blind: 0, bleeding: 0,
-    });
+    clearDeathState(fallen);
+    fallen.depth = depth;
     place(world, fallen, level, level.entrance);
+    fallen.hp = Math.max(1, Math.floor(fallen.ht / 2));
     effects.push({ type: 'revived', hero: fallen.id });
   }
 }

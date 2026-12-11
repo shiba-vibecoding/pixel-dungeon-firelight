@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  act, addHero, canEnter, charAt, createItem, createMob, createWorld, floorAt, hasRoom, heroById, inBag, levelAt, NEIGHBOURS8, slotsUsed,
+  act, addHero, canEnter, charAt, createItem, createMob, createWorld, floorAt, hasRoom, heroById, inBag, levelAt, NEIGHBOURS8, Rng, slotsUsed,
 } from '../src/index';
+import { hurt } from '../src/combat';
+import type { Ctx } from '../src/floor';
 import { pacify } from './helpers';
 
 describe('the dew vial', () => {
@@ -44,6 +46,27 @@ describe('the dew vial', () => {
     for (let i = 0; i < 20 && hero.items[0]!.volume; i++) act(world, 'p', { type: 'wait' });
     expect(hero.items[0]!.volume).toBe(0);
     expect(hero.hp).toBeGreaterThan(0);
+    expect(hero.killedBy).toBeNull();
+  });
+
+  it('absorbs even a fatal overkill once, before an ankh, and reports only a real death', () => {
+    const world = pacify(createWorld(4));
+    const hero = addHero(world, { id: 'p', name: 'P', heroClass: 'warrior' });
+    const floor = floorAt(world, 1);
+    const ctx: Ctx = { world, floor, depth: 1, level: levelAt(world, 1), rng: new Rng(floor.rng), effects: [] };
+    const vial = { ...createItem('vial'), volume: 10 };
+    const ankh = createItem('ankh');
+    hero.items = [vial, ankh];
+    hero.hp = 1;
+    hurt(ctx, hero, 3 * hero.ht, 'fall');
+    expect(ctx.effects).toEqual([{ type: 'vial', hero: hero.id, amount: hero.ht }, { type: 'vialSaved', hero: hero.id }]);
+    expect(hero).toMatchObject({ hp: hero.ht, killedBy: null, items: [{ volume: 0 }, ankh] });
+    hurt(ctx, hero, hero.ht, 'lightning');
+    expect(ctx.effects.at(-1)).toEqual({ type: 'resurrected', hero: hero.id });
+    expect(hero.items).toHaveLength(0);
+    hurt(ctx, hero, hero.ht, 'poison');
+    expect(hero.killedBy).toBe('poison');
+    expect(world.over).toBe(true);
   });
 });
 

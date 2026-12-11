@@ -6,7 +6,7 @@ import { art, chooseTab, lastArmor, lastWeapon, classIcon, competeShell, nameNod
 import { myLook } from './herocard';
 import { lang, t } from './i18n';
 import type { RunRecord } from './rankings';
-import { boardCloses, countdown } from './rankui';
+import { boardCloses, countdown, trophyText } from './rankui';
 import { el, info, show, sprites } from './screens';
 import { type VirtualList, type VirtualRow, virtualList } from './vlist';
 
@@ -348,8 +348,8 @@ function mineRows(records: readonly RunRecord[], trophies: Profile['trophies'], 
         'div',
         { className: 'fl-shelf' },
         ...shelf.slice(0, 12).map((trophy) => {
-          const [kind = '', when = ''] = trophy.board.split(':');
-          return el('span', { title: `${kind} ${when}` }, el('b', { textContent: `#${trophy.place}` }), t.ranked.trophyBoard[kind] ?? kind);
+          const [kind = ''] = trophy.board.split(':');
+          return el('span', { title: trophyText(trophy) }, el('b', { textContent: `#${trophy.place}` }), t.ranked.trophyBoard[kind] ?? kind);
         }),
       ),
     );
