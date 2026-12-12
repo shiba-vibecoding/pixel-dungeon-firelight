@@ -1,5 +1,7 @@
-import { challengeMultiplier, createItem, HEAP_SPRITES, type Hero, type Item, type ItemKind, itemSprite, RoomType, T, type World } from '@pd/core';
+import { BOONS, challengeMultiplier, createItem, dailyRules, dayOf, HEAP_SPRITES, type Hero, type Item, type ItemKind, itemSprite, RoomType, T, type World } from '@pd/core';
 import { audio } from './audio';
+import { boonSprite } from './boons';
+import { boardCloses } from './rankui';
 import { BRIGHTNESS_DEFAULT, BRIGHTNESS_MAX, BRIGHTNESS_MIN, brightness } from './brightness';
 import { CHALLENGE_MASKS, countChallenges } from './challenge-info';
 import { fx } from './fx';
@@ -622,6 +624,7 @@ function guideItems(): ReadonlyArray<{ id: string; title: string; text: string }
 
 /** An entry's picture: an item of items.png (or the chest, for mimics), the well, the challenge cup or a trap's colour. */
 const GUIDE_ICONS: Readonly<Record<string, ItemKind | number>> = {
+  boons: HEAP_SPRITES.crystalChest,
   hunger: 'food.ration', ankh: 'ankh', curses: 'ring.mending', uncurse: 'scroll.removeCurse', haggler: 'ring.haggler', mimics: HEAP_SPRITES.mimic,
   seeds: 'seed.sungrass', score: 'quest.amulet', vial: 'vial', alchemy: 'potion.healing', search: 'ring.detection',
 };
@@ -675,6 +678,34 @@ function guideList(open: (id: string) => void): HTMLElement[] {
   return [count, el('div', { className: 'pd-scroll' }, list)];
 }
 
+/** Show the current UTC day's boon first, even if a run began on another day. */
+function boonList(): HTMLElement {
+  const list = el('ul', { className: 'pd-boons' });
+  let date = '';
+  const refresh = (): void => {
+    const now = Date.now();
+    const day = dayOf(now);
+    if (date !== day) {
+      date = day;
+      const today = dailyRules(day).boon;
+      list.replaceChildren(...[today, ...BOONS.filter((id) => id !== today)].map((id) => {
+        const [name, effect] = t.guide.boons[id];
+        const current = id === today;
+        const label = el('div', { className: 'pd-boon-label' }, el('b', { textContent: name }),
+          current && el('span', { textContent: t.ranked.today }));
+        return el('li', { className: current ? 'today' : '' },
+          el('span', { className: 'pd-guide-ico' }, itemIcon(boonSprite(id), false)),
+          el('div', {}, label, el('small', { textContent: capitalize(effect) })));
+      }));
+      sprites(list);
+    }
+    // As in the camp, stop shortly after closing rather than retaining the window until midnight.
+    window.setTimeout(() => { if (list.isConnected) refresh(); }, Math.min(30_000, boardCloses(now) - now + 50));
+  };
+  refresh();
+  return list;
+}
+
 /** An entry's page: «‹ Guide» and the cross, the big picture and the title, then the text, points and notes (opened = read). */
 function showGuideEntry(id: string, back: () => void, onClose: () => void): void {
   const G = t.guide;
@@ -682,7 +713,9 @@ function showGuideEntry(id: string, back: () => void, onClose: () => void): void
   if (!item) return back();
   markGuideRead(id);
   const body = el('div', { className: 'pd-scroll pd-guide-page' });
-  if (id === 'traps') {
+  if (id === 'boons') {
+    body.append(info(item.text, 'pd-note'), boonList());
+  } else if (id === 'traps') {
     body.append(info(G.trapColourText));
     const legend = el('ul', { className: 'pd-trap-legend' });
     // Trap.RED ... Trap.BLACK, as the swatches show them; the spent black one last.

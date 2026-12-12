@@ -1,3 +1,4 @@
+import { BOONS } from '@pd/core';
 import { GUIDE_EN } from './i18n-guide';
 import { GUIDE_RU } from './i18n-guide.ru';
 
@@ -32,6 +33,7 @@ const ALIASES: Readonly<Record<string, string>> = {
   seeds: 'семя семена трава роса seed seeds grass dew plant',
   score: 'очки счёт счет рекорд score points',
   challenges: 'испытание испытания челлендж challenge challenges',
+  boons: 'дар дары даров дня бонус подарок boon boons daily bonus gift gifts',
   vial: 'фляга роса капля dew vial drop',
   alchemy: 'котёл котел котла котле котлу варка варить зелье зелья alchemy potion brew pot cauldron',
   search: 'поиск искать секрет потайной потайные дверь ловушка search secret hidden door magnifier',
@@ -56,7 +58,12 @@ const capitalise = (text: string): string => (text ? text[0]!.toUpperCase() + te
 export function guideArticles(lang: GuideLanguage): GuideArticle[] {
   const G = GUIDES[lang];
   const traps = [G.trapColourText, G.trapColours.map(([name, what]) => `• ${capitalise(name)}: ${what}`).join('\n'), G.trapColourNote].join('\n\n');
-  return [...G.entries.map(({ id, title, text }) => ({ id, title, text })), { id: 'traps', title: G.trapColourTitle, text: traps }];
+  const entries = G.entries.map(({ id, title, text }) => {
+    if (id !== 'boons') return { id, title, text };
+    const list = BOONS.map((key) => `• ${G.boons[key].join(': ')}`).join('\n');
+    return { id, title, text: `${text}\n\n${list}` };
+  });
+  return [...entries, { id: 'traps', title: G.trapColourTitle, text: traps }];
 }
 
 /** The footer of an article, and the button's words. */
@@ -122,11 +129,14 @@ export function searchGuide(query: string, lang: GuideLanguage, limit = 10): Gui
     return TOP.slice(0, limit).map((id, i) => ({ ...articles.find((a) => a.id === id)!, score: TOP.length - i }));
   }
   const hits: GuideHit[] = [];
+  // An exact boon name beats a partial title match (Алхимик vs Алхимический котёл).
+  const exact = normalise(query.slice(0, 100).trim());
+  const namedBoon = BOONS.some((id) => normalise(GUIDES[lang].boons[id][0]) === exact);
   for (const article of articles) {
     const title = wordsOf(article.title);
     const aliases = wordsOf(ALIASES[article.id] ?? '');
     const body = wordsOf(article.text);
-    let score = 0;
+    let score = article.id === 'boons' && namedBoon ? 12 : 0;
     for (const token of tokens) {
       const inTitle = title.findIndex((word) => word.startsWith(token));
       const points = inTitle >= 0 ? (inTitle === 0 ? 12 : 10) : aliases.some((word) => word.startsWith(token)) ? 8 : body.some((word) => word.startsWith(token)) ? 3 : 0;

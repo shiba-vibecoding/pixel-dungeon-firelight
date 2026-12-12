@@ -4,6 +4,8 @@
  * that test until the text agrees. i18n-guide.ru.ts has the Russian; each language is a chunk of its own.
  */
 
+import type { BoonId } from '@pd/core';
+
 export interface GuideEntry {
   id: string;
   title: string;
@@ -14,6 +16,15 @@ export const GUIDE_EN = {
   tab: 'Guide',
   intro: 'What newcomers ask most, checked against the game’s rules.',
   count: (total: number, read: number) => `${total} tips · read ${read}`,
+  allBoons: 'All boons',
+  boons: {
+    alchemist: ['Alchemist', 'all potions identified'],
+    scholar: ['Scholar', 'all scrolls identified'],
+    purse: ['Purse', '+150 gold to spend, no extra points'],
+    supplies: ['Supplies', '2 potions of healing and a ration'],
+    whetstone: ['Whetstone', '+1 to your starting weapon'],
+    cartographer: ['Cartographer', '3 scrolls of magic mapping'],
+  } satisfies Record<BoonId, [name: string, effect: string]>,
   trapColourTitle: 'Trap colours',
   trapColourText: 'Every trap is a plate with a grid of studs; only the colour of the studs tells the kind. Tap a trap to read exactly what it does.',
   trapColourNote: 'A trap that has gone off turns black and is harmless. A trap you know is walked around; a step onto it is asked about first.',
@@ -34,6 +45,11 @@ export const GUIDE_EN = {
       id: 'growth',
       title: 'How the hero grows',
       text: 'There are no talents here as in Shattered: this is the original Pixel Dungeon. Every new hero level gives +5 health and one more point of accuracy and of evasion. Everything else is found: a Potion of Strength adds 1 strength, to wear heavier weapons and armour; a Scroll of Upgrade raises the level of a weapon, armour, ring or wand. The Tome of Mastery from Tengu on depth 10 lets you choose one of two subclasses, and the armour kit from the dwarf king on depth 20 makes a class armour with its own special ability.',
+    },
+    {
+      id: 'boons',
+      title: 'Boons',
+      text: 'One boon for all heroes. Everyone gets it at the start of the daily dungeon. The boon and challenge are picked at midnight UTC.',
     },
     {
       id: 'hunger',

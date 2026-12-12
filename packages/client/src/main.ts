@@ -9,6 +9,7 @@ import {
   type World, charAt, swapsWithHero,
 } from '@pd/core';
 import * as core from '@pd/core';
+import { boonSprite } from './boons';
 import './ui.css';
 import './game.css';
 import './fl-fx.css';
@@ -915,7 +916,7 @@ function startSolo(mode: 'continue' | 'new' | 'daily'): void {
 function todayRules(words: (hardship: string, boon: string, info: string) => string): string {
   const rules = core.dailyRules(core.dayOf(Date.now()));
   const index = core.CHALLENGES.findIndex((challenge) => challenge.mask === rules.challenge);
-  const [boon, info] = t.ranked.boons[rules.boon] ?? [rules.boon, ''];
+  const [boon, info] = t.guide.boons[rules.boon];
   return words(t.meta.challengeList[index]?.[0] ?? '', boon, info);
 }
 
@@ -1277,16 +1278,12 @@ function openMail(): void {
 function dailyRulesView(): DailyRulesView {
   const rules = core.dailyRules(core.dayOf(Date.now()));
   const index = core.CHALLENGES.findIndex((challenge) => challenge.mask === rules.challenge);
-  const [boon, info] = t.ranked.boons[rules.boon] ?? [rules.boon, ''];
-  const item = BOON_ITEMS[rules.boon] ?? 'gold';
+  const [boon, info] = t.guide.boons[rules.boon];
   return {
     hardship: { index: Math.max(0, index), name: t.meta.challengeList[index]?.[0] ?? '', info: t.meta.challengeList[index]?.[1] ?? '' },
-    boon: { sprite: itemSprite(core.createItem(item), {}), name: boon, info },
+    boon: { sprite: boonSprite(rules.boon), name: boon, info },
   };
 }
-const BOON_ITEMS: Record<string, core.ItemKind> = {
-  alchemist: 'potion.healing', scholar: 'scroll.identify', purse: 'gold', supplies: 'food.ration', whetstone: 'scroll.upgrade', cartographer: 'scroll.mapping',
-};
 
 /** Replacing a saved run wants a hold of this long (ms): the run is lost for good. */
 const HOLD_TO_REPLACE_MS = 1200;
@@ -1358,7 +1355,7 @@ function toTitle(ask = true): void {
     onSettings: () => settings(toTitle),
     mail: api && profile?.mail ? { count: unclaimed(profile.mail), onOpen: openMail } : undefined,
     challenges: challengesOpen() ? challenges : 0,
-    onGuide: () => showGuide(toTitle),
+    onGuide: (entry) => showGuide(toTitle, entry),
     onChallenges: () =>
       showChallenges({
         mask: challenges,

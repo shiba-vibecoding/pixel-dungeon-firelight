@@ -60,7 +60,7 @@ export interface CampScreenOptions {
   challenges: number;
   onChallenges(): void;
   /** The newcomer's guide («Памятка»), the journal's tab, from the camp too. */
-  onGuide(): void;
+  onGuide(entry?: string): void;
 }
 
 /** An icon at the camp's edge: its label for readers, and a count (or a dot) over it. */
@@ -89,12 +89,13 @@ function edgeIcon(kind: string, label: string, onClick: () => void, count?: numb
  * daily dungeon and when that is on the player's own clock (the day is UTC: core verify.ts dayOf).
  */
 function dailyInfo(options: CampScreenOptions): HTMLElement {
-  const node = el('p', { className: 'pd-daily-info' });
+  const node = el('div', { className: 'pd-daily-info' });
   const { rules } = options;
   if (rules) {
     node.append(
       el('span', { className: 'bad', textContent: t.camp.dailyHardship(rules.hardship.name, rules.hardship.info) }),
       el('span', { className: 'boon', textContent: t.camp.dailyBoon(rules.boon.name, rules.boon.info) }),
+      button(t.guide.allBoons, () => options.onGuide('boons'), 'quiet'),
     );
   }
   const next = el('span', { className: 'timer' });

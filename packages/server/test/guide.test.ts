@@ -36,6 +36,18 @@ describe('the guide, looked up', () => {
     expect(en.find((a) => a.id === 'hunger')!.text).toBe(GUIDE_EN.entries.find((e) => e.id === 'hunger')!.text);
   });
 
+  it('answers about all six boons and links straight to the guide in either language', () => {
+    expect(guideIdFromStart('guide_boons')).toBe('boons');
+    for (const [lang, query, guide] of [['ru', 'дары', GUIDE_RU], ['en', 'boons', GUIDE_EN]] as const) {
+      const reply = guideReply(query, lang, LINK);
+      expect(reply.markup?.inline_keyboard[0]?.[0]?.url).toBe(`${LINK}?startapp=guide_boons`);
+      for (const [name, effect] of Object.values(guide.boons)) {
+        expect(reply.text).toContain(`${name}: ${effect}`);
+        expect(searchGuide(name, lang)[0]?.id).toBe('boons');
+      }
+    }
+  });
+
   it('finds articles by a Russian word, with endings', () => {
     expect(idsOf('голод')[0]).toBe('hunger');
     expect(idsOf('голода')[0]).toBe('hunger');

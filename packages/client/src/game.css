@@ -584,6 +584,18 @@ body:has(#overlay.open) .pd-mapctl { visibility: hidden; }
 .pd-back::before { content: ""; width: 16px; height: 16px; background: var(--spr-chevron) center / contain no-repeat; transform: scaleX(-1); image-rendering: pixelated; }
 .pd-guide-window .pd-window-head:has(.pd-back) { justify-content: space-between; }
 .pd-guide-page { display: flex; flex-direction: column; gap: var(--space-2); }
+.pd-boons { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; flex: none; }
+.pd-boons li {
+  display: grid; grid-template-columns: 40px minmax(0, 1fr); align-items: center;
+  gap: 8px; padding: 7px 8px; background: var(--stone-800); clip-path: var(--notch); overflow-wrap: anywhere;
+}
+.pd-boons .pd-item { --u: 2px; }
+.pd-boon-label { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+.pd-boon-label b { font: var(--text-label); color: var(--ink); }
+.pd-boons small { display: block; font: var(--text-caption); color: var(--ink-muted); }
+.pd-boons .today { background: var(--stone-700); box-shadow: inset 0 0 0 var(--u) var(--gold-deep); }
+.pd-boons .today b { color: var(--gold); }
+.pd-boon-label span { margin-left: auto; font: var(--text-caption); color: var(--good); }
 .pd-guide-points { margin: 0; padding: 0 0 0 4px; list-style: none; display: flex; flex-direction: column; gap: 4px; font: var(--text-caption, 400 15px/20px var(--font-small)); color: var(--ink); }
 .pd-guide-points li::before, .pd-compare li::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 8px; vertical-align: 3px; background: var(--gold-deep); }
 .pd-trapc { flex: none; display: block; width: 32px; height: 32px; background: var(--atlas-trap-colours) no-repeat; background-size: 288px 32px; background-position: calc(var(--c, 0) * -32px) 0; image-rendering: pixelated; }

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { applyBoon, BOONS } from '@pd/core';
+import { boonSprite } from '../src/boons';
 import {
   act, addHero, buyPrice, canEnter, challengeMultiplier, CHALLENGES, charAt, createItem, createMob, createWorld, DARKNESS,
   DARKNESS_VIEW_DISTANCE, dailyRules, deepestDepth, dungeonScore, floorAt, type Hero, heroById, HUNGRY, ItemGenerator, itemDef, ITEMS, type ItemKind,
@@ -45,6 +47,29 @@ function beside(world: World, hero: Hero): { from: number; to: number } {
   throw new Error('no two cells side by side');
 }
 
+describe('the daily boons in the guide', () => {
+  it('covers every boon with a different emblem and matches the actual starting bonuses', () => {
+    const sprites = BOONS.map(boonSprite);
+    expect(sprites.every(Number.isInteger)).toBe(true);
+    expect(new Set(sprites).size).toBe(BOONS.length);
+    const { world, hero } = setup();
+    const count = (kind: ItemKind) => hero.items.filter((item) => item.kind === kind).reduce((sum, item) => sum + item.qty, 0);
+    const before = { gold: hero.gold, weapon: hero.weapon!.level, healing: count('potion.healing'), food: count('food.ration'), map: count('scroll.mapping') };
+    for (const id of BOONS) applyBoon(world, hero, id);
+    expect(count('food.ration') - before.food).toBe(1);
+    for (const kind of Object.keys(ITEMS) as ItemKind[]) {
+      if (['potion', 'scroll'].includes(itemDef(kind).category)) expect(world.known).toContain(kind);
+    }
+    for (const [, guide] of both) {
+      expect(Object.keys(guide.boons).sort()).toEqual([...BOONS].sort());
+      expect(guide.boons.purse[1]).toContain(String(hero.gold - before.gold));
+      expect(guide.boons.whetstone[1]).toContain(`+${hero.weapon!.level - before.weapon}`);
+      expect(guide.boons.supplies[1]).toContain(String(count('potion.healing') - before.healing));
+      expect(guide.boons.cartographer[1]).toContain(String(count('scroll.mapping') - before.map));
+    }
+  });
+});
+
 describe('the guide texts', () => {
   it('have the same shape in both languages and no empty string', () => {
     const shape = (value: unknown): unknown =>
@@ -66,8 +91,7 @@ describe('the guide texts', () => {
   it('have unique entry ids, the planned ones in the planned order', () => {
     const ids = GUIDE_EN.entries.map((e) => e.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids.slice(0, 11)).toEqual(['growth', 'hunger', 'ankh', 'curses', 'uncurse', 'haggler', 'mimics', 'well', 'seeds', 'score', 'challenges']);
-    expect(ids.length).toBeLessThanOrEqual(14);
+    expect(ids).toEqual(['growth', 'boons', 'hunger', 'ankh', 'curses', 'uncurse', 'haggler', 'mimics', 'well', 'seeds', 'score', 'challenges', 'vial', 'alchemy', 'search']);
     for (const [, guide] of both) for (const entry of guide.entries) expect(entry.text.split(/[.!?]\s/).length, entry.id).toBeLessThanOrEqual(9);
   });
 });
