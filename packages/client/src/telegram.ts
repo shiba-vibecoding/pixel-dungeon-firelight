@@ -264,6 +264,19 @@ export function launchedForGuide(): string | null {
   return guideFromStart(webApp?.initDataUnsafe.start_param, location.search);
 }
 
+export function expeditionSlot(): string {
+  return 'pd-expedition-' + (inTelegram ? ownId() ?? 'local' : 'local');
+}
+
+export function invitedExpedition(): string | null {
+  const start = webApp?.initDataUnsafe.start_param;
+  return start?.startsWith('exp_') ? start.slice(4) : new URLSearchParams(location.search).get('exp');
+}
+
+export function shareExpedition(code: string, text: string) {
+  return share('exp_' + code, { exp: code }, text);
+}
+
 /** True when the app was opened from the bot's league message: the league's window comes up (`startapp=league`). */
 export function launchedForLeague(): boolean {
   return webApp?.initDataUnsafe.start_param === 'league' || new URLSearchParams(location.search).has('league');
@@ -307,6 +320,7 @@ async function share(
   }
   const url = new URL(location.href);
   url.search = '';
+  url.hash = '';
   for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
   const link = url.toString();
   try {

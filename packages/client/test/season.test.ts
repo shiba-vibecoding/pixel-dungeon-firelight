@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CURRENT } from '../src/releases';
+import { releaseOf } from '../src/releases';
 import { SEASON, SEASON_KEY, seasonStale, startSeason } from '../src/season';
 
 /** A bare Web Storage. */
@@ -54,13 +54,21 @@ describe('the season starts afresh on the device', () => {
     expect(seasonStale(String(SEASON))).toBe(false);
   });
 
-  it('the news say plainly, in both languages, that the season began afresh and that purchases stay', () => {
-    expect(CURRENT.version).toBe('3.0');
-    expect(CURRENT.title?.en).toBe('Firelight');
-    expect(CURRENT.title?.ru).toBe('У костра');
-    expect(CURRENT.notice?.ru).toMatch(/новый сезон.*обнулены.*куплено/);
-    expect(CURRENT.notice?.en).toMatch(/new season.*reset.*bought/);
-    const first = CURRENT.changes[0]!;
+  it('preserves a Firelight 3.0 save when upgrading to 3.1 within the same season', () => {
+    const s = storage({ 'pd-season': '3', 'pd-seen-version': '3.0', 'pd-solo': '{"turn":90}', 'pd-badges': '{}' });
+    expect(startSeason(s)).toBe(false);
+    expect(s.getItem('pd-solo')).toBe('{"turn":90}');
+    expect(s.getItem('pd-badges')).toBe('{}');
+  });
+
+  it('the 3.0 news say plainly, in both languages, that the season began afresh and that purchases stay', () => {
+    const release = releaseOf('3.0')!;
+    expect(release.version).toBe('3.0');
+    expect(release.title?.en).toBe('Firelight');
+    expect(release.title?.ru).toBe('У костра');
+    expect(release.notice?.ru).toMatch(/новый сезон.*обнулены.*куплено/);
+    expect(release.notice?.en).toMatch(/new season.*reset.*bought/);
+    const first = release.changes[0]!;
     expect(first.text.ru).toContain('купленное');
     expect(first.text.en).toContain('bought');
   });

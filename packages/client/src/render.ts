@@ -96,10 +96,21 @@ function drawIdleMarks(ctx: CanvasRenderingContext2D, assets: Assets, id: string
   });
 }
 
-/** One texel per cell: the fog's darkness, eased from frame to frame (see drawFog). */
-const fogCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
-const memCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
-let fogDark: Float32Array | null = null;
+/** One texel per cell. Keep both masks across frames and floors: resizing a canvas
+ * clears it, and only the alpha of these fixed black and grey pixels ever changes. */
+function fogMask(grey: boolean) {
+  const canvas = document.createElement('canvas');
+  canvas.width = WIDTH;
+  canvas.height = HEIGHT;
+  const ctx = canvas.getContext('2d')!;
+  const image = ctx.createImageData(WIDTH, HEIGHT);
+  if (grey) image.data.fill(128);
+  canvas.addEventListener('contextrestored', () => { fogLevel = null; });
+  return { canvas, ctx, image };
+}
+let shadowMask: ReturnType<typeof fogMask> | undefined;
+let memoryMask: ReturnType<typeof fogMask> | undefined;
+const fogDark = new Float32Array(LENGTH);
 let fogLevel: Level | null = null;
 let fogTime = 0;
 /** How quickly a cell comes out of the dark, and how slowly it sinks back (ms to close most of the gap). */
@@ -107,51 +118,52 @@ const FOG_REVEAL_MS = 70;
 const FOG_FORGET_MS = 260;
 
 function drawFog(ctx: CanvasRenderingContext2D, level: Level, visible: readonly boolean[], explored: readonly boolean[], now: number): void {
-  if (!fogCanvas) return;
+  if (typeof document === 'undefined') return;
   // The title and connecting screens share one all-visible mask. Both fog layers
   // would be transparent, including the expensive full-screen saturation blend.
   if (visible === explored && visible.length === LENGTH && visible.every(Boolean)) {
     fogLevel = null;
     return;
   }
-  const fresh = fogLevel !== level || !fogDark;
-  if (fresh) {
-    fogCanvas.width = WIDTH;
-    fogCanvas.height = HEIGHT;
-    fogDark = new Float32Array(LENGTH).fill(1);
-    fogLevel = level;
-  }
+  const fog = shadowMask ??= fogMask(false);
+  const mem = memoryMask ??= fogMask(true);
+  const fresh = fogLevel !== level;
+  fogLevel = level;
   const dt = fresh ? 0 : Math.min(100, Math.max(0, now - fogTime));
   fogTime = now;
-  const fog = fogCanvas.getContext('2d')!;
-  const data = fog.createImageData(WIDTH, HEIGHT);
+  const black = fog.image.data;
+  const grey = mem.image.data;
+  let fogChanged = fresh;
+  let memChanged = fresh;
   const reveal = 1 - Math.exp(-dt / FOG_REVEAL_MS);
   const forget = 1 - Math.exp(-dt / FOG_FORGET_MS);
+  // The explored mask can change in place. Compare cells, not array identities.
   for (let i = 0; i < LENGTH; i++) {
     const target = visible[i] ? 0 : explored[i] ? 0.55 : 1;
-    const dark = fogDark![i]!;
-    fogDark![i] = fresh ? target : dark + (target - dark) * (target < dark ? reveal : forget);
-    data.data[i * 4 + 3] = Math.round(fogDark![i]! * 255);
+    const dark = fogDark[i]!;
+    if (!fresh && dark === Math.fround(target)) continue;
+    fogDark[i] = fresh ? target : dark + (target - dark) * (target < dark ? reveal : forget);
+    const a = i * 4 + 3;
+    const shade = Math.round(fogDark[i]! * 255);
+    const drain = Math.round(255 * MEMORY_DESATURATE * Math.min(1, fogDark[i]! / 0.55));
+    if (black[a] !== shade) {
+      black[a] = shade;
+      fogChanged = true;
+    }
+    if (grey[a] !== drain) {
+      grey[a] = drain;
+      memChanged = true;
+    }
   }
-  fog.putImageData(data, 0, 0);
+  if (fogChanged) fog.ctx.putImageData(fog.image, 0, 0);
+  if (memChanged) mem.ctx.putImageData(mem.image, 0, 0);
   // Drawn up with smoothing: the darkness fades from cell to cell instead of stopping at tile edges.
   ctx.save();
   ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(fogCanvas, 0, 0, WIDTH, HEIGHT, 0, 0, WIDTH * TILE, HEIGHT * TILE);
+  ctx.drawImage(fog.canvas, 0, 0, WIDTH, HEIGHT, 0, 0, WIDTH * TILE, HEIGHT * TILE);
   // What is only remembered is drained of colour (the same share as the 3D view's, r3d/memory.ts), over the same fade at the edge of sight.
-  if (memCanvas) {
-    memCanvas.width = WIDTH;
-    memCanvas.height = HEIGHT;
-    const mem = memCanvas.getContext('2d')!;
-    const grey = mem.createImageData(WIDTH, HEIGHT);
-    for (let i = 0; i < LENGTH; i++) {
-      grey.data[i * 4] = grey.data[i * 4 + 1] = grey.data[i * 4 + 2] = 128;
-      grey.data[i * 4 + 3] = Math.round(255 * MEMORY_DESATURATE * Math.min(1, fogDark![i]! / 0.55));
-    }
-    mem.putImageData(grey, 0, 0);
-    ctx.globalCompositeOperation = 'saturation';
-    ctx.drawImage(memCanvas, 0, 0, WIDTH, HEIGHT, 0, 0, WIDTH * TILE, HEIGHT * TILE);
-  }
+  ctx.globalCompositeOperation = 'saturation';
+  ctx.drawImage(mem.canvas, 0, 0, WIDTH, HEIGHT, 0, 0, WIDTH * TILE, HEIGHT * TILE);
   ctx.restore();
 }
 

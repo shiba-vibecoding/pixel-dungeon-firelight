@@ -3,7 +3,7 @@ import { capitalize, t } from './i18n';
 /*
  * How a run counts: «counts» — the first run of the day's dungeon, and an ordinary run the server checks; «repeat» —
  * the day's dungeon played again, practice; «own seed» — a seed the player chose, which goes into no record and no board
- * (this build has no seed of one's own to choose yet, the label is ready for it); «not counted» — played without the
+ * (an Expedition); «not counted» — played without the
  * server. The attempt of the day is spent when the run starts (the server marks the day at the start), so leaving or
  * erasing the save gives nothing back.
  */

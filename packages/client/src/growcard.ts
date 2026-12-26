@@ -1,48 +1,60 @@
-import type { Hero, Item } from '@pd/core';
+import type { Hero, Item, World } from '@pd/core';
 import { type Compare, compare, segments } from './growth';
 import { h, vars } from './growdom';
 import { gi } from './growicons';
 import { locale } from './i18n';
 import { G } from './i18n-grow';
 
-/*
- * The item card of part 11 (variant A, «was / will be»): a thing from the pack set beside what is worn, the progress toward knowing it
- * in segments. Every figure is the game's own (growth.ts) and only what the player may know: while an
- * item's level is hidden, its bar is dashed and marked «?» and the figures are those of a plain one (the same the card's first line
- * gives), never the real ones.
- */
-
-const num = (x: number): string => String(x);
-
-/** «2–9» for a weapon, «6» for armour; with a «?» while the level is hidden. */
-function figure(c: Compare, side: Compare['this']): string {
-  const text = c.kind === 'weapon' ? `${side.lo}–${side.hi}` : num(side.hi);
-  return side.known ? text : `${text}?`;
-}
-
-const ACC = (heavier: number): string => (1 / 1.5 ** heavier).toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-/** The worn thing and this one on the same scale; null when there is nothing to set it against (it is the worn one, or not gear). */
-export function compareBlock(hero: Hero, item: Item, label: { worn: string; ours: string } = { worn: G.card.inHand, ours: G.card.thisOne }): HTMLElement | null {
-  const c = compare(hero, item);
-  if (!c) return null;
-  const top = Math.max(c.this.hi, c.worn?.hi ?? 0, 1) * 1.15;
-  const row = (who: string, side: Compare['this'], ours: boolean): HTMLElement => {
-    const lo = c.kind === 'weapon' ? side.lo : 0;
-    const range = h('span', 'fl-range', h('i'));
-    vars(range, { '--lo': (lo / top).toFixed(3), '--hi': (side.hi / top).toFixed(3) });
-    return h('div', `fl-cmp-row${ours ? ' this' : ''}${side.known ? '' : ' unknown'}`, h('span', 'who', who), range, h('span', 'num', figure(c, side)));
+/** A pack or shop item against what the hero uses, including an empty slot. Never rate a hidden level as an upgrade. */
+export function compareBlock(hero: Hero, item: Item, world?: World): HTMLElement | null {
+  const c = compare(hero, item, world);
+  if (!c?.worn) return null;
+  const before = c.worn;
+  const after = c.this;
+  const weapon = c.kind === 'weapon';
+  const known = before.known && after.known;
+  const words = G.card;
+  const table = h('table', 'fl-cmp-stats');
+  const box = h('div', 'fl-cmp', table);
+  const title = (name: string, side: Compare['this']) => h('th', '', name, !side.known && '?');
+  table.append(h('thead', '', h('tr', '', h('th'), title(words.now, before), title(words.after, after))));
+  const rows = h('tbody');
+  table.append(rows);
+  const row = (label: string, was: string, next: string, delta: number, bars = false): void => {
+    const tone = !known || delta === 0 ? '' : delta > 0 ? 'up' : 'down';
+    rows.append(h('tr', '', h('th', '', label), h('td', '', was, bars && range(before)),
+      h('td', tone, tone && gi(tone, 8, 1.5), next, bars && range(after))));
   };
-  const box = h('div', 'fl-cmp');
-  if (c.worn) box.append(row(c.kind === 'armor' ? G.card.onYou : label.worn, c.worn, false));
-  box.append(row(label.ours, c.this, true));
-  // Only a comparison of known things says which is better; a hidden level says only that the figures are of a plain one.
-  if (c.worn && c.this.known && c.worn.known) {
-    const d = c.this.hi - c.worn.hi;
-    box.append(h('span', `pd-note fl-cmp-verdict ${d > 0 ? 'up' : d < 0 ? 'down' : 'same'}`, gi(d > 0 ? 'up' : d < 0 ? 'down' : 'fits', 8, 2), d > 0 ? G.card.higher(d) : d < 0 ? G.card.lower(-d) : G.card.same));
+
+  const top = Math.max(1, before.hi, after.hi);
+  const range = (side: Compare['this']): HTMLElement => {
+    const bar = h('span', side.known ? 'fl-range' : 'fl-range unknown', h('i'));
+    vars(bar, { '--lo': Math.max(0, weapon ? side.lo / top : 0), '--hi': Math.max(0, side.hi / top) });
+    return bar;
+  };
+  const figure = (side: Compare['this']) => weapon ? `${side.lo}–${side.hi}` : `0–${side.hi}`;
+  // Do not call a higher maximum better when the minimum went down.
+  const lo = after.lo - before.lo;
+  const hi = after.hi - before.hi;
+  row(weapon ? words.damage : words.armor, figure(before), figure(after), lo * hi < 0 ? 0 : lo + hi, true);
+  if (before.bonus || after.bonus) {
+    const extra = (n: number) => n ? `+0–${n}` : '0';
+    row(words.bonus, extra(before.bonus), extra(after.bonus), after.bonus - before.bonus);
   }
-  if (!c.this.known) box.append(h('span', 'pd-note fl-tip', gi('unknown', 8, 2), G.card.typical));
-  if (c.heavier > 0) box.append(h('span', 'pd-note fl-cmp-heavy', gi('heavy', 8, 2), c.kind === 'weapon' ? G.card.heavier(c.heavier, ACC(c.heavier)) : G.card.heavierArmor(c.heavier)));
+  row(weapon ? G.passport.stats.acc : G.passport.stats.eva, String(before.skill), String(after.skill), after.skill - before.skill);
+  // Relative speed cancels shared modifiers (slow, haste, a berserker surrounded by foes).
+  const rate = Math.round(100 * after.rate / before.rate);
+  row(weapon ? words.attackRate : words.moveRate, '100%', `${rate}%`, rate - 100);
+  row(words.requires, hero[c.kind] ? String(before.str) : '—', String(after.str), 0);
+
+  if (c.heavier) box.append(h('span', 'pd-note fl-cmp-heavy', gi('heavy'), words.shortage(c.heavier) + (after.known ? '' : '?')));
+  if (c.swap === null) box.append(h('span', 'pd-note fl-cmp-heavy', gi('cursed'), words.locked));
+  else {
+    const turns = c.swap.toLocaleString(locale, { maximumFractionDigits: 2 });
+    box.append(h('span', 'pd-note fl-cmp-cost', words.swap(turns), !known && '?'));
+  }
+  if (!known || c.hiddenRing) box.append(h('span', 'pd-note fl-tip', gi('unknown'),
+    ((known ? '' : words.typical) + (c.hiddenRing ? G.passport.hiddenRing : '')).trim()));
   return box;
 }
 

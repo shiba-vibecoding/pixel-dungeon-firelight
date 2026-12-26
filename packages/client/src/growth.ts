@@ -1,6 +1,6 @@
 import {
-  armorStats, awareness, effectiveLevel, type Effect, type Hero, heroStr, type Item, itemDef, type ItemKind, kindKnown, levelKnown, maxExp,
-  visiblyCursed, weaponStats, type World,
+  armorStats, awareness, effectiveLevel, type Effect, type Hero, heroAttackDelay, heroAttackSkill, heroDefenseSkill, heroSpeed, heroStr,
+  heroWeapon, type Item, itemDef, type ItemKind, kindKnown, levelKnown, maxExp, ringBonus, visiblyCursed, weaponStats, type World,
 } from '@pd/core';
 
 /*
@@ -156,32 +156,57 @@ export function slotMarks(world: World, hero: Hero, item: Item, ctx: SlotContext
 
 /* ---------- 4. Comparing with what is worn ---------- */
 
+interface GearFigures {
+  lo: number;
+  hi: number;
+  str: number;
+  known: boolean;
+  /** Accuracy or evasion points, not a hit probability. */
+  skill: number;
+  /** Attacks or steps per unit time, before time multipliers common to both sides. */
+  rate: number;
+  /** Upper bound of the extra 0..n weapon damage from spare strength. */
+  bonus: number;
+}
+
 export interface Compare {
   kind: 'weapon' | 'armor';
   /** Damage (weapon: [min, max]) or armour ([dr, dr]) of the thing worn now and of this one; `known` false: typical figures. */
-  worn: { lo: number; hi: number; str: number; known: boolean } | null;
-  this: { lo: number; hi: number; str: number; known: boolean };
+  worn: GearFigures | null;
+  this: GearFigures;
   /** This one wants this many points of strength more than the hero has (0: fits). */
   heavier: number;
+  hiddenRing: boolean;
+  /** Time to take the old thing off AND put on this one. Null if the old one is visibly stuck. */
+  swap: number | null;
 }
 
-export function compare(hero: Hero, item: Item): Compare | null {
+export function compare(hero: Hero, item: Item, world?: World): Compare | null {
   const category = itemDef(item.kind).category;
   if (category !== 'weapon' && category !== 'armor') return null;
-  const figures = (it: Item): Compare['this'] => {
-    const known = levelKnown(it);
-    const shown = known ? it : { ...it, level: 0, durability: undefined, glyph: undefined };
+  // Only fully identified rings count. With no world (no knowledge of kinds), omit all.
+  const rings = world ? knownHero(world, hero).rings : [];
+  const figures = (it: Item | null): GearFigures => {
+    const known = !it || levelKnown(it);
+    const shown = plainIfHidden(it);
     if (category === 'weapon') {
-      const s = weaponStats(shown);
-      return { lo: s.min, hi: s.max, str: s.str, known };
+      const seen = { ...hero, rings, weapon: shown };
+      const s = heroWeapon(seen); // Includes a thrown weapon in hand, or bare fists.
+      const bonus = it && hero.heroClass !== 'huntress' ? Math.max(0, heroStr(hero) - s.str) : 0;
+      return { lo: s.min, hi: s.max, str: s.str, known, skill: heroAttackSkill(seen), rate: 1 / heroAttackDelay(seen), bonus };
     }
-    const s = armorStats(shown);
-    return { lo: s.dr, hi: s.dr, str: s.str, known };
+    const seen = { ...hero, rings, armor: shown };
+    const s = shown ? armorStats(shown) : { dr: 0, str: 0 };
+    return { lo: s.dr, hi: s.dr, str: s.str, known, skill: heroDefenseSkill(seen), rate: heroSpeed(seen), bonus: 0 };
   };
-  const wornItem = category === 'weapon' ? hero.weapon : hero.armor;
-  const worn = wornItem && wornItem !== item && itemDef(wornItem.kind).category === category ? figures(wornItem) : null;
+  const wornItem = hero[category];
+  const worn = wornItem !== item ? figures(wornItem) : null;
   const mine = figures(item);
-  return { kind: category, worn, this: mine, heavier: Math.max(0, mine.str - heroStr(hero)) };
+  // inventory.ts equip + world.ts spend. No trial action: never advance the clock or roll the dungeon's RNG.
+  const time = (side: GearFigures): number => category === 'weapon' ? 1 : 2 / side.rate;
+  const scale = (hero.slowed > 0 ? 2 : 1) * 1.1 ** -ringBonus({ ...hero, rings }, 'ring.haste');
+  const swap = wornItem && visiblyCursed(wornItem) ? null : ((wornItem && worn ? time(worn) : 0) + time(mine)) * scale;
+  return { kind: category, worn, this: mine, heavier: Math.max(0, mine.str - heroStr(hero)), hiddenRing: rings.length < hero.rings.length, swap };
 }
 
 /* ---------- 5. Visible growth on the hero in 3D ---------- */
@@ -301,9 +326,12 @@ export function descent(depth: number, turn: number, log: readonly ChronicleEntr
  * or the passport's accuracy and evasion would give away what the ring is and how good; a weapon or armour of hidden level is a plain one.
  */
 export function knownHero(world: World, hero: Hero): Hero {
-  // A weapon or armour whose level is hidden counts as a plain one: its strength decides whether the hero is slowed, and that would give the level away.
-  const plain = (item: Item | null): Item | null => (item && !levelKnown(item) ? { ...item, level: 0, durability: undefined, glyph: undefined } : item);
-  return { ...hero, rings: hero.rings.filter((ring) => kindKnown(world, ring) && levelKnown(ring)), weapon: plain(hero.weapon), armor: plain(hero.armor) };
+  return { ...hero, rings: hero.rings.filter((ring) => kindKnown(world, ring) && levelKnown(ring)), weapon: plainIfHidden(hero.weapon), armor: plainIfHidden(hero.armor) };
+}
+
+/** The requirement and therefore the speed would give away a hidden level. */
+function plainIfHidden(item: Item | null): Item | null {
+  return item && !levelKnown(item) ? { ...item, level: 0, durability: undefined, glyph: undefined } : item;
 }
 
 export interface Passport {

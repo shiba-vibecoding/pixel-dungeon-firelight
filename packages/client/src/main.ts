@@ -10,6 +10,10 @@ import {
 } from '@pd/core';
 import * as core from '@pd/core';
 import { boonSprite } from './boons';
+import { type Expedition, expeditionCode, expeditionOf, expeditionSeeds, milestone, readExpedition } from './expedition';
+import { expeditionStatus, expeditionTitle, goalText, replayExpedition, showExpedition } from './expeditionui';
+import { expeditionSlot, invitedExpedition } from './telegram';
+import { LastStand } from './laststand';
 import './ui.css';
 import './game.css';
 import './fl-fx.css';
@@ -119,12 +123,12 @@ import { type Launch, Motion } from './motion';
 import { Scenery } from './scenery';
 import { Feedback } from './feedback';
 import { Finds, MapControls } from './mapui';
-import { landmark, landmarkRoute, sameRoute, type Landmark } from './waypoint';
+import { isFrontier, landmark, landmarkRoute, nearestFrontier, safeStep, sameRoute } from './waypoint';
 import { type HintId, hints } from './hints';
 import { lookIndex, preloadSheets, regionIndex } from './worldsheets';
 import { type ShareCard, shareCard, sharePicture, storyCard } from './share';
 import { rankings, recordRun, runScore } from './rankings';
-import { carriedOn, type CheckOptions, forgetSolo, inspectSolo, loadSolo, type Session, soloSession, staleSolo } from './session';
+import { carriedOn, type CheckOptions, inspectSolo, loadSolo, type Session, soloSession, staleSolo } from './session';
 import { planStart } from './startplan';
 import { onLeave } from './leave';
 import { BUDGET_CHARS, hydrate, pruneMirror, setEvictContext, setMirror, slotOfKey, trimToBudget, usage } from './savestore';
@@ -158,6 +162,7 @@ import { lastTargetIn, refreshTarget, rememberTarget, resetTargeting, shotPath, 
 
 const HERO_CLASSES: readonly HeroClass[] = ['warrior', 'mage', 'rogue', 'huntress'];
 const SOLO_SLOT = 'pd-solo';
+const EXPEDITION_SLOT = expeditionSlot();
 const SERVER: string = import.meta.env.VITE_SERVER_URL ?? (import.meta.env.DEV ? `ws://${location.hostname}:8787` : '');
 
 /*
@@ -240,7 +245,7 @@ try {
     const kept = inspectSolo(SOLO_SLOT).run;
     const hero = kept?.world.heroes[0];
     if (kept && hero) {
-      const run = `${kept.world.run.seed}:${kept.check?.meta.id ?? ''}`;
+      const run = `@solo:${kept.world.run.seed}:${kept.check?.meta.id ?? ''}`;
       setEvictContext(() => gore.where() ?? { run, depth: hero.depth });
     }
     trimToBudget(localStorage);
@@ -377,7 +382,7 @@ const mapControlsActions = {
     preview.clear();
     cam.toggleOverview(world && me ? boxOf(exploredCells(world, me.depth), WIDTH, TILE) : null);
   },
-  waypoint: plotStairs,
+  waypoint: plotRoute,
   home: () => cam.recentre(),
   photo: () => openPhoto(),
   attack: () => {
@@ -731,10 +736,25 @@ let seenGeneration = -1;
 let deathShown = -1;
 /** My hero just jumped into a chasm: the next change of depth is a fall. */
 let justFell = false;
+let sceneId = 0;
+let expedition: Expedition | null = null;
+let goalMet = false;
 
 function enterGame(next: Session, roomId: string | null, welcome = t.welcome): void {
   session?.close();
   session = next;
+  // Session.generation starts at zero in every session, including another
+  // first floor. Do not reuse the last run's geometry, movements or wounds.
+  sceneId++;
+  lastPlace.generation = -1;
+  justFell = false;
+  answers = null;
+  hurtGeneration = -1;
+  hurtConditions = null;
+  hurtLog.reset();
+  lastStand.reset();
+  lastVisual = 0;
+  lastFrame = performance.now();
   session.hold = overlayOpen;
   liveArrival = null;
   releaseKey(held);
@@ -815,7 +835,8 @@ function checkFor(slot: RunSlot, meta: RunMeta, world?: World, log?: Action[]): 
     api: api!, meta, world, log,
     renew: async () => {
       const hero = session?.world?.heroes[0]?.heroClass ?? heroClass;
-      const answer = await api!.start(slot, hero, slot === 'dungeon' && challengesOpen() ? challenges : 0);
+      const active = session?.world?.challenges ?? challenges;
+      const answer = await api!.start(slot, hero, slot === 'dungeon' && challengesOpen() ? active : 0);
       return typeof answer === 'string' ? null : answer;
     },
   };
@@ -826,15 +847,14 @@ async function startRun(key: string, fresh: boolean, welcome?: string): Promise<
   const slot = slotOf(key);
   const name = playerName.trim() || telegramName() || t.heroDefault;
   const chosen = slot === 'dungeon' && challengesOpen() ? challenges : 0;
-  const local = (): Session =>
+  const local = (replace = true): Session =>
     soloSession(
       key, heroClass, slot === 'daily' ? dailySeed : randomSeed, name, chosen, slot === 'dungeon' ? readBones : undefined, false, undefined,
-      slot === 'daily' ? core.dayOf(Date.now()) : undefined,
+      slot === 'daily' ? core.dayOf(Date.now()) : undefined, undefined, undefined, replace,
     );
   // The run being played is written out first: what the slot holds is read next.
   session?.close();
   session = null;
-  if (fresh) forgetSolo(key);
   // What the slot holds (savestore.ts): the run to carry on, brought to the last turn taken, and whether something was stored that cannot be read.
   const read = fresh ? null : inspectSolo(key);
   const kept = read ? carriedOn(read) : null;
@@ -854,7 +874,7 @@ async function startRun(key: string, fresh: boolean, welcome?: string): Promise<
     }), null, welcome);
   } else if (plan === 'resume-local') {
     // A run begun before runs were checked, or without the server: it goes on, counting nowhere.
-    enterGame(local(), null, welcome);
+    enterGame(local(false), null, welcome);
   } else if (plan === 'server' && api) {
     showWaiting(t.ranked.preparing);
     // Carried on from another device, or new.
@@ -875,7 +895,6 @@ async function startRun(key: string, fresh: boolean, welcome?: string): Promise<
         onBack: () => void startRun(key, fresh, welcome),
         onPlay: () => {
           hideOverlay();
-          forgetSolo(key);
           enterGame(local(), null, welcome);
           dailyRun = slot === 'daily';
           if (damaged) toast(t.meta.saveLost, { tone: 'warn' });
@@ -885,19 +904,17 @@ async function startRun(key: string, fresh: boolean, welcome?: string): Promise<
     }
     if (typeof answer === 'string') {
       toast(t.ranked.offlineStart);
-      forgetSolo(key);
       enterGame(local(), null, welcome);
       if (damaged) toast(t.meta.saveLost, { tone: 'warn' });
     } else {
-      forgetSolo(key);
-      enterGame(soloSession(key, heroClass, randomSeed, name, 0, undefined, false, checkFor(slot, answer.run, answer.world)), null, welcome);
+      enterGame(soloSession(key, heroClass, randomSeed, name, 0, undefined, false, checkFor(slot, answer.run, answer.world),
+        undefined, undefined, undefined, true), null, welcome);
       // (A run the server had in the slot is the damaged save's own, as far as the server took it.)
       if (damaged && carried && typeof carried !== 'string' && carried.run && answer.run.id === carried.run.id) toast(t.meta.saveFromServer, { tone: 'warn' });
       else if (damaged) toast(t.meta.saveLost, { tone: 'warn' });
       else if (!answer.run.ranked) toast(t.ranked.practice);
     }
   } else {
-    forgetSolo(key);
     enterGame(local(), null, welcome);
     if (damaged) toast(t.meta.saveLost, { tone: 'warn' });
   }
@@ -910,6 +927,43 @@ async function startRun(key: string, fresh: boolean, welcome?: string): Promise<
 function startSolo(mode: 'continue' | 'new' | 'daily'): void {
   const daily = mode === 'daily';
   void startRun(daily ? dailySlot() : SOLO_SLOT, mode === 'new', daily ? todayRules(t.ranked.rulesWelcome) : undefined);
+}
+
+function openExpedition(invite?: string): void {
+  const saved = inspectSolo(EXPEDITION_SLOT);
+  const kept = carriedOn(saved)?.world ?? null;
+  const invited = invite !== undefined ? readExpedition(invite) : null;
+  const previous = readExpedition(stored(EXPEDITION_SLOT + '-last') ?? '');
+  const initial = invited ?? (kept && expeditionOf(kept)) ?? previous ?? {
+    hero: heroClass, seed: Math.floor(Math.random() * expeditionSeeds), boon: 'whetstone', challenge: 0,
+  };
+  showExpedition({
+    initial, saved: kept, damaged: saved.damaged || Boolean(saved.stale || kept), hold: HOLD_TO_REPLACE_MS, onClose: toTitle,
+    play: (plan, fresh) => {
+      // Another tab may have continued or replaced this save while the picker was open.
+      const current = inspectSolo(EXPEDITION_SLOT);
+      if (current.gen !== saved.gen || current.at !== saved.at || current.run?.world.turn !== saved.run?.world.turn ||
+          current.run?.world.run.seed !== saved.run?.world.run.seed) {
+        openExpedition(expeditionCode(plan));
+        toast(lang === 'ru' ? 'Сохранение изменилось. Проверь выбор.' : 'Save changed. Check your choice.');
+        return;
+      }
+      playExpedition(plan, fresh);
+    },
+  });
+  if (invite !== undefined && !invited) toast(lang === 'ru' ? 'Неверный код экспедиции' : 'Invalid expedition code', { tone: 'warn' });
+}
+
+function playExpedition(plan: Expedition, fresh: boolean): void {
+  const name = playerName.trim() || telegramName() || t.heroDefault;
+  session?.close();
+  session = null;
+  const next = soloSession(EXPEDITION_SLOT, plan.hero, () => plan.seed, name, plan.challenge,
+    undefined, false, undefined, undefined, undefined, plan.boon, fresh);
+  dailyRun = false;
+  expedition = plan;
+  store(EXPEDITION_SLOT + '-last', expeditionCode(plan));
+  enterGame(next, null, expeditionTitle + ' · ' + goalText(plan, next.world!));
 }
 
 /** Today's rules of the daily dungeon (core daily.ts), in words: the hardship's name, the boon's name and what it gives. */
@@ -1301,6 +1355,7 @@ onWindow((closable) => {
 function toTitle(ask = true): void {
   session?.close();
   session = null;
+  expedition = null;
   // Nothing left half done: a walk, a shot being aimed, the look on the map.
   walk.reset();
   aim = null;
@@ -1338,6 +1393,7 @@ function toTitle(ask = true): void {
       store('pd-class', value);
     },
     onContinue: () => startSolo('continue'),
+    expedition: { title: expeditionTitle, onOpen: () => openExpedition() },
     // A new game over a saved one asks first: the saved run is lost.
     onSolo: () =>
       saved ? showConfirm(t.meta.newRunTitle, t.meta.newRunText, t.meta.newRunYes, t.meta.cancel, () => startSolo('new'), toTitle, undefined, { hold: HOLD_TO_REPLACE_MS })
@@ -1395,12 +1451,13 @@ function openJournal(onClose: () => void = hideOverlay): void {
 }
 
 function openMenu(): void {
-  const labelled = session?.mode === 'solo' ? labelWords(runLabel({ checked: !!session.checked, ranked: session.checked?.meta.ranked ?? true })) : null;
+  const labelled = session?.mode === 'solo' ? labelWords(runLabel({ customSeed: !!expedition, checked: !!session.checked, ranked: session.checked?.meta.ranked ?? true })) : null;
   const here = session?.world && session.myId !== null ? heroById(session.world, session.myId)?.depth : undefined;
   const depthText = here === undefined ? '' : t.newDepth(here);
   showMenu({
     ...(labelled ? { run: { label: labelled, sub: [dailyRun ? t.daily : '', depthText].filter(Boolean).join(' · ') } } : {}),
     onResume: hideOverlay,
+    expedition: expedition && session?.world ? expeditionStatus(expedition, session.world) : undefined,
     onHelp: () => showHelp(openMenu),
     onBadges: () => showBadges(openMenu),
     onJournal: () => openJournal(openMenu),
@@ -1509,6 +1566,8 @@ function campPhoto(): void {
 
 const walk = {
   queue: [] as number[],
+  /** Map shortcuts only authorize the path actually shown to the player. */
+  overview: null as { path: number[]; frontier: boolean } | null,
   /** Monster to walk up to and hit. */
   chase: null as string | null,
   stairs: null as 'descend' | 'ascend' | null,
@@ -1523,6 +1582,7 @@ const walk = {
   lastSent: 0,
   reset(): void {
     this.queue = [];
+    this.overview = null;
     this.chase = null;
     this.stairs = null;
     this.pickup = false;
@@ -1772,11 +1832,22 @@ function step(world: World, now: number, visible: readonly boolean[]): void {
   if (walk.queue.length > 0) {
     // A companion walking just ahead is followed, not swapped with: wait for them to step on.
     if (companionOnTheMove(world, me, walk.queue[0]!)) return;
-    const next = walk.queue.shift()!;
-    if (!adjacent(me.pos, next) || occupiedCells(world, me.depth).has(next)) {
+    const next = walk.queue[0]!;
+    const occupied = occupiedCells(world, me.depth);
+    if (!adjacent(me.pos, next) || occupied.has(next)) {
       walk.reset();
       return;
     }
+    if (walk.overview?.path === walk.queue) {
+      const known = exploredCells(world, me.depth);
+      if (me.dizzy > 0 || seenEnemies(world, me).length ||
+          (walk.overview.frontier && !isFrontier(walk.queue[walk.queue.length - 1]!, known)) ||
+          !safeStep(levelAt(world, me.depth), next, known, occupied, routeHazards(world, me.depth))) {
+        walk.reset();
+        return;
+      }
+    }
+    walk.queue.shift();
     guardedMove(world, me, next, now);
     return;
   }
@@ -1918,7 +1989,7 @@ let bossFight: { session: Session; generation: number; depth: number } | null = 
 function handleMyEffects(effects: readonly Effect[], myId: string): void {
   const world = session?.world;
   const me = world && heroById(world, myId);
-  if (world && me) announceBadges([...countGame(world.run.seed), ...checkBadges(world, me, effects)]);
+  if (world && me && !expedition) announceBadges([...countGame(world.run.seed), ...checkBadges(world, me, effects)]);
   if (world && me) quipSys.effects(effects, me, world.turn, performance.now());
   if (world && me) growEffects(effects, world, me, myId);
   for (const effect of effects) {
@@ -2240,35 +2311,50 @@ function routeFor(world: World, me: Hero, level: Level, cell: number): number[] 
   });
 }
 
-/** Offer a way back in classic solo only. A live room replans a 'go' order independently. */
-function mapTarget(world: World, me: Hero, level: Level): Landmark | null {
-  if (!cam.overview || !session || session.mode !== 'solo' || session.beatMs !== null || !isAlive(me) ||
-      aim || examining || overlayOpen() || loupe.active || seenEnemies(world, me).length) return null;
-  return landmark(level, exploredCells(world, me.depth), me.pos, hasAmulet(me));
+/** Don't trigger a plant or catch the hero in a web on a map shortcut.
+ * Only use what the player can see; hidden dangers stay hidden. */
+function routeHazards(world: World, depth: number): Set<number> {
+  const cells = gasCells(world, depth);
+  const floor = world.floors[depth];
+  const seen = seenCells(world, depth);
+  for (const [pos, volume] of floor?.gas?.web ?? []) if (volume > 0 && seen[pos]) cells.add(pos);
+  for (const plant of floor?.plants ?? []) if (seen[plant.pos]) cells.add(plant.pos);
+  return cells;
 }
 
-function plotStairs(): void {
+/** Offer a way back in classic solo only. A live room replans a 'go' order independently. */
+function allowsMapRoute(world: World, me: Hero): boolean {
+  return cam.overview && session?.mode === 'solo' && session.beatMs === null && isAlive(me) &&
+    !(me.dizzy > 0) && !aim && !examining && !overlayOpen() && !loupe.active && !seenEnemies(world, me).length;
+}
+
+function plotRoute(frontier: boolean): void {
   const world = session?.world;
   const me = world && heroById(world, session!.myId);
-  if (!world || !me || session!.busy) return;
+  if (!world || !me || session!.busy || !allowsMapRoute(world, me) || (frontier && core.isBossDepth(me.depth))) return;
   const level = levelAt(world, me.depth);
-  const dest = mapTarget(world, me, level);
+  const known = exploredCells(world, me.depth);
+  const dest = frontier ? 'frontier' : landmark(level, known, me.pos, hasAmulet(me));
   if (!dest) return;
   stopWalking();
   walk.reset();
-  const path = landmarkRoute(level, exploredCells(world, me.depth), me.pos, dest, occupiedCells(world, me.depth), gasCells(world, me.depth));
+  const occupied = occupiedCells(world, me.depth);
+  const gas = routeHazards(world, me.depth);
+  const path = dest === 'frontier' ? nearestFrontier(level, known, me.pos, occupied, gas)
+    : landmarkRoute(level, known, me.pos, dest, occupied, gas);
   if (!path.length) {
     preview.clear();
-    toast(t.input.path.blocked);
+    toast(frontier ? t.input.path.noFrontier : t.input.path.blocked);
   } else if (preview.landmark === dest && !preview.stale(me.pos, me.depth) && sameRoute(preview.path, path)) {
     preview.clear();
     cam.exitOverview(true);
     // Walk only. In particular no walk.stairs or walk.goal: even after an interruption
     // the resume action must never turn this shortcut into permission to change floors.
     walk.queue = path;
-    feedback.aim(level[dest], false, fx.now);
+    walk.overview = { path, frontier };
+    feedback.aim(path[path.length - 1]!, false, fx.now);
   } else {
-    preview.show(level[dest], path, me.pos, me.depth, fx.now, dest);
+    preview.show(path[path.length - 1]!, path, me.pos, me.depth, fx.now, dest);
   }
   drawPace.force();
 }
@@ -2421,7 +2507,7 @@ function backpackOptions(world: World, me: Hero): Parameters<typeof showBackpack
 /* Windows that come back (windowmemo.ts) */
 
 /** The run the window is open in: its seed, and the server's id for it when it is a checked one. */
-const runKey = (world: World): string => `${world.run.seed}:${session?.checked?.meta.id ?? ''}`;
+const runKey = (world: World): string => expedition ? EXPEDITION_SLOT + ':' + expeditionCode(expedition) : `${world.run.seed}:${session?.checked?.meta.id ?? ''}`;
 
 /** The window last seen open, kept while it is: it comes back after a turn of the phone, a resize or a return to the game. */
 let lastWindow: Memo<WindowState> | null = null;
@@ -2929,7 +3015,7 @@ function tapAt(px: number, py: number): void {
   const x = under >= 0 ? under % WIDTH : -1;
   const y = under >= 0 ? Math.floor(under / WIDTH) : -1;
   if (cam.overview && preview.landmark && under === preview.cell) {
-    plotStairs();
+    plotRoute(preview.landmark === 'frontier');
     return;
   }
   // The whole level is on: a tap on the map walks there (below) and takes the view back to the normal zoom, eased.
@@ -3192,7 +3278,7 @@ addEventListener('keydown', (event) => {
   const world = session?.world;
   const me = world && heroById(world, session!.myId);
   if (!world || !me || overlayOpen()) {
-    if (event.code === 'Escape' && session && overlayOpen()) closeOverlay();
+    if (event.code === 'Escape' && overlayOpen()) closeOverlay();
     return;
   }
   // Shift + an arrow looks about (the arrows alone walk).
@@ -3547,7 +3633,7 @@ netBadge.setAttribute('role', 'status');
 document.getElementById('ui')!.append(netBadge);
 function netStrip(): void {
   const checked = session?.checked;
-  const text = !session || session.mode !== 'solo' || !api ? '' : checked ? (checked.offline ? t.offline.strip : '') : t.offline.stripLocal;
+  const text = !session || expedition || session.mode !== 'solo' || !api ? '' : checked ? (checked.offline ? t.offline.strip : '') : t.offline.stripLocal;
   if (netBadge.textContent !== text) netBadge.textContent = text;
   netBadge.hidden = text === '' || overlayOpen();
   // Toasts come under the strip, not over it.
@@ -3556,6 +3642,10 @@ function netStrip(): void {
 
 /** The connection went or came back (session.ts): once a run, the window says so; the strip stays while it lasts. */
 let offlineShownFor = '';
+addEventListener('pd-slot-ended', () => {
+  toTitle();
+  toast(lang === 'ru' ? 'В другой вкладке забег завершён или заменён. Проверь сохранение на Привале.' : 'Run finished or replaced in another tab. Check your save at camp.');
+});
 addEventListener('pd-net', (event) => {
   const state = (event as CustomEvent<string>).detail;
   const checked = session?.checked;
@@ -3597,6 +3687,7 @@ function flushAnswers(world: World, me: Hero, now: number, vnow: number, force =
 
 /** The wounds the hero took lately (hurtlog.ts), the conditions they were under at the last look, and the run these belong to. */
 const hurtLog = new HurtLog();
+const lastStand = new LastStand(t.safe.death.lesson);
 let hurtConditions: Conditions | null = null;
 let hurtGeneration = -1;
 
@@ -3770,6 +3861,11 @@ function tick(now: number): void {
     if (session.generation !== seenGeneration) {
       deathShown = -1;
       resetTargeting();
+      if (expedition) {
+        expedition = expeditionOf(world) ?? expedition;
+        const { current, target } = milestone(world);
+        goalMet = current >= target;
+      }
     }
     seenGeneration = session.generation;
     releaseKey(held);
@@ -3784,8 +3880,9 @@ function tick(now: number): void {
     idleFx.clear();
     hideBossCard();
     // The bodies and blood of this depth come back as they were left (gore.ts): kept per run and depth on this device.
-    gore.bind(runKey(world), me.depth, world.turn === 0);
-    grow.bind(runKey(world), world.turn === 0);
+    const memorySlot = expedition ? EXPEDITION_SLOT : session.mode === 'solo' ? dailyRun ? 'daily' : 'solo' : 'coop';
+    gore.bind(runKey(world), me.depth, world.turn === 0, memorySlot);
+    grow.bind(runKey(world), world.turn === 0, memorySlot);
     growArrive(me, world.turn);
     heroWasAlive = true;
     walk.reset();
@@ -3831,10 +3928,18 @@ function tick(now: number): void {
   if (lastPlace.generation !== session.generation && me.depth === 1 && world.turn < 3) view.enterRegion(1, vnow);
   lastPlace = { generation: session.generation, depth: me.depth, pos: me.pos };
 
-  const key = `${me.depth}:${world.turn}:${session.generation}`;
+  const where = `${sceneId}:${me.depth}:${session.generation}`;
+  const key = `${where}:${world.turn}`;
   if (key !== bakedKey) {
     // The tiles are baked once per depth; after that only the cells that changed are redrawn.
-    const where = `${me.depth}:${session.generation}`;
+    if (expedition && !goalMet) {
+      const { current, target } = milestone(world);
+      if (current >= target) {
+        goalMet = true;
+        toast(goalText(expedition, world), { tone: 'ally' });
+        haptic('success');
+      }
+    }
     if (!baked || bakedFor !== where) {
       baked = bakeLevel(level, assets);
       bakedMap = Uint8Array.from(level.map);
@@ -3865,7 +3970,6 @@ function tick(now: number): void {
 
   // The 3D scene follows the floor and the turn (what a door did, what the party can see).
   if (mode3d && r3) {
-    const where = `${me.depth}:${session.generation}`;
     const fresh = r3Floor !== where;
     if (fresh) {
       r3.setLevel(level, where);
@@ -3887,6 +3991,7 @@ function tick(now: number): void {
     drawPace.effect(now);
     flushAnswers(world, me, now, vnow);
   }
+  lastStand.observe(session.generation, world, me);
   takeEffects(session.drain(), world, me, now, vnow);
   // An online session learns my class with its first snapshot: wear the look for it.
   if (!session.looks[session.myId] && session.mode === 'solo') putOnLook();
@@ -3961,7 +4066,7 @@ function tick(now: number): void {
   const state = cam.frame(dt, {
     hero: { x: at.x + TILE / 2, y: at.y + TILE / 2 },
     cell: { x: cellX(me.pos) * TILE + TILE / 2, y: cellY(me.pos) * TILE + TILE / 2 },
-    floor: `${session.generation}:${me.depth}`,
+    floor: where,
     bounds: levelMiddle(level),
     viewport: {
       width: canvas.width, height: canvas.height * stretch, middle: middle * stretch, bandTop: free.top * ratio * stretch,
@@ -4093,9 +4198,11 @@ function tick(now: number): void {
   // The attack indicator and «go on», right there on the map's column.
   if (walk.goal === me.pos) walk.goal = null;
   const foe = isAlive(me) ? attackTarget(world, me) : null;
-  const dest = mapTarget(world, me, level);
-  if (preview.landmark && preview.landmark !== dest) preview.clear();
-  mapControls.destination(dest, preview.landmark ? preview.path.length : 0);
+  const enabled = allowsMapRoute(world, me);
+  const dest = enabled ? landmark(level, exploredCells(world, me.depth), me.pos, hasAmulet(me)) : null;
+  const explore = enabled && !core.isBossDepth(me.depth);
+  if (preview.landmark === 'frontier' ? !explore : preview.landmark && preview.landmark !== dest) preview.clear();
+  mapControls.destination(dest, explore, preview.landmark ? preview.path.length : 0, preview.landmark === 'frontier');
   placeHover();
   placeRouteTag();
   hints.pump();
@@ -4247,8 +4354,10 @@ function tick(now: number): void {
     deathShown = session.generation;
     const solo = session.mode === 'solo';
     const victory = world.victory;
+    const finishedTrip = expedition;
+    const ended = session;
     // Bones.leave: a hero fallen alone in an ordinary run leaves something for the next.
-    if (!victory && solo && !dailyRun && !session.checked) store(BONES_KEY, JSON.stringify(leaveBones(me, Math.floor(Math.random() * 4), Math.random())));
+    if (!victory && solo && !dailyRun && !finishedTrip && !session.checked) store(BONES_KEY, JSON.stringify(leaveBones(me, Math.floor(Math.random() * 4), Math.random())));
     if (victory) {
       audio.play('levelup');
       audio.stinger('victory');
@@ -4278,13 +4387,13 @@ function tick(now: number): void {
       };
     }, shareText);
     window.setTimeout(() => {
-      if (!session?.world?.over) return;
+      if (session !== ended || session.world !== world || !world.over) return;
       if (!victory) haptic('error');
       const cause = causeName(me.killedBy);
       // Rankings: the run takes its place among this device's best.
       const deepest = Object.keys(world.levels).length;
       const gold = me.stats?.gold ?? me.gold;
-      const place = recordRun({
+      const place = finishedTrip ? null : recordRun({
         key: `${world.run.seed}:${me.id}:${world.turn}`,
         checked: Boolean(session.checked),
         armor: armorTier(me),
@@ -4309,8 +4418,8 @@ function tick(now: number): void {
         title: victory ? (world.ending === 'surface' ? t.happyEnd : t.victory) : solo ? t.youDied : t.partyFell,
         cause: victory ? (world.ending === 'surface' ? t.happyEndText : t.victoryText) : [t.soloFell(me.depth), cause ? t.killedBy(cause) : ''].filter(Boolean).join(' '),
         // What the cause means when it was no monster's blow, and what the pack held (deathcopy.ts).
-        ...(victory ? {} : { notes: [causeNote(me.killedBy), packLine(me)] }),
-        ...(solo ? { label: labelWords(runLabel({ checked: !!session?.checked, ranked: session?.checked?.meta.ranked ?? true })) } : {}),
+        ...(victory ? {} : { notes: [causeNote(me.killedBy), packLine(me)], lesson: lastStand.lesson(ended.generation, me) }),
+        ...(solo ? { label: labelWords(runLabel({ customSeed: !!finishedTrip, checked: !!session?.checked, ranked: session?.checked?.meta.ranked ?? true })) } : {}),
         hero: { name: me.name || playerName || telegramName() || t.heroLabel, heroClass: me.heroClass, lvl: me.lvl, depth: me.depth, gold: me.gold, kills: me.kills },
         // The hero as he fell or won, in the armour worn at the end and the look, hat, pet and fire he wears (herocard.ts).
         card: endCard(me),
@@ -4319,16 +4428,25 @@ function tick(now: number): void {
           world, hero: me, mem: grow.data, start: core.HERO_CLASSES[me.heroClass],
           slotOf: (item) => slot(world, item, { hero: me, equipped: true }), nameOf: (item) => capitalize(itemName(world, item)),
         }),
-        restartLabel: victory ? t.newRun : solo ? t.tryAgain : t.restartRun,
+        restartLabel: finishedTrip ? replayExpedition : victory ? t.newRun : solo ? t.tryAgain : t.restartRun,
         onRestart: () => {
+          if (finishedTrip) {
+            if (session === ended && !ended.superseded && !carriedOn(inspectSolo(EXPEDITION_SLOT))) {
+              playExpedition(finishedTrip, true);
+            } else {
+              toTitle(false);
+              openExpedition(expeditionCode(finishedTrip));
+            }
+            return;
+          }
           session?.restart();
           hideOverlay();
         },
         onExit: () => toTitle(),
         score: scoreNow,
-        ranking: rankingBlock(answer),
-        onBoards: api ? () => openBoards(dailyRun ? 'daily' : 'week') : undefined,
-        share,
+        ranking: finishedTrip ? expeditionStatus(finishedTrip, world) : rankingBlock(answer),
+        onBoards: api && !finishedTrip ? () => openBoards(dailyRun ? 'daily' : 'week') : undefined,
+        share: finishedTrip ? undefined : share,
         ...(victory ? {} : { onWhat: () => openFeed(endScreen) }),
       });
       endScreen();
@@ -4429,14 +4547,18 @@ addEventListener('pd-superseded', (event) => {
 
 // A run whose last turns the browser had not yet written to localStorage when the app was killed is found in the mirror (savestore.ts hydrate).
 try {
-  await Promise.all([hydrate(localStorage, SOLO_SLOT), hydrate(localStorage, dailySlot())]);
+  await Promise.all([hydrate(localStorage, SOLO_SLOT), hydrate(localStorage, dailySlot()), hydrate(localStorage, EXPEDITION_SLOT)]);
   // (The mirror's copies of the days gone by go too, as localStorage's do above.)
   void pruneMirror((slot) => slot === dailySlot());
 } catch {
   // No storage: no run to find.
 }
 
-if (launchedForDaily()) {
+const invitation = invitedExpedition();
+if (invitation !== null) {
+  // An invitation only opens the setup screen; it cannot start a run or spend a daily attempt.
+  openExpedition(invitation);
+} else if (launchedForDaily()) {
   // Opened from a shared daily result: straight into today's dungeon.
   startSolo('daily');
 } else {

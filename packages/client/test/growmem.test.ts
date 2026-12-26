@@ -94,6 +94,54 @@ describe('growmem: what the effects leave in the memory', () => {
 });
 
 describe('growmem: the store', () => {
+  it('keeps the active journal for each slot through repeated restarts and reloads, even for the same map', () => {
+    const storage = new MemStorage();
+    const store = new GrowStore(storage);
+    const grow = new Grow();
+    grow.setStore(store);
+    const trip = 'pd-expedition-17';
+    const seed = '99:';
+    for (const [slot, kills] of [['solo', 8], ['daily', 5], ['coop', 3], [trip, 2]] as const) {
+      grow.bind(seed, true, slot);
+      grow.data.beasts.rat = { first: 1, kills, hit: 4 };
+      grow.data.looks.push('potion:' + kills);
+      grow.data.chronicle.push({ kind: 'depth', depth: 2, turn: kills, value: 2 });
+    }
+    grow.bind(seed, true, trip);
+    expect(grow.data.beasts.rat).toBeUndefined();
+    for (let i = 0; i < 10; i++) {
+      grow.bind(trip + ':' + i, true, trip);
+      grow.bind(i + ':', true, 'daily');
+    }
+    grow.flush();
+    expect(storage.length).toBe(4);
+    const reloaded = new Grow();
+    reloaded.setStore(store);
+    reloaded.bind(seed, false, 'solo');
+    expect(reloaded.data.beasts.rat?.kills).toBe(8);
+    expect(reloaded.data.looks).toEqual(['potion:8']);
+    expect(reloaded.data.chronicle[0]?.turn).toBe(8);
+    reloaded.bind(seed, false, 'coop');
+    expect(reloaded.data.beasts.rat?.kills).toBe(3);
+  });
+
+  it('migrates a legacy journal only once on resume, without touching unrelated saves', () => {
+    const storage = new MemStorage();
+    const store = new GrowStore(storage);
+    const grow = new Grow();
+    grow.setStore(store);
+    store.save('1:a', { ...emptyMem(), looks: ['ring:4'] });
+    store.save('2:b', { ...emptyMem(), looks: ['scroll:1'] });
+    grow.bind('3:c', true, 'pd-expedition-17');
+    grow.bind('1:a', false, 'solo');
+    expect(grow.data.looks).toEqual(['ring:4']);
+    expect(storage.getItem(GROW_PREFIX + '1:a')).toBeNull();
+    grow.bind('1:a', false, 'daily');
+    expect(grow.data.looks).toEqual([]);
+    grow.bind('2:b', false, 'daily');
+    expect(grow.data.looks).toEqual(['scroll:1']);
+  });
+
   it('writes and reads a record per run, and drops the older runs beyond two', () => {
     const storage = new MemStorage();
     const store = new GrowStore(storage);
@@ -120,7 +168,9 @@ describe('growmem: the store', () => {
 
   it('survives a storage that is full or broken: it gives up in silence, and a corrupt record reads as empty', () => {
     const full = new MemStorage(10);
+    full.setItem('pd-grow:s', '1');
     expect(new GrowStore(full).save('1:a', emptyMem())).toBe(false);
+    expect(full.getItem('pd-grow:s')).toBe('1');
     const broken = new MemStorage();
     broken.setItem(`${GROW_PREFIX}1:a`, '{not json');
     expect(new GrowStore(broken).load('1:a')).toEqual(emptyMem());

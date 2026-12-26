@@ -302,6 +302,36 @@ export function slainCard(ctx: CanvasRenderingContext2D, text: string, x: number
   return t < TIMELINES.slain.dur;
 }
 
+// In the first 400 ms a number only moves: the same nine copies of the
+// glyphs (outline + ink) on every frame in both renderers. Reuse an exact
+// device-pixel stamp. Keep fractional placement and translucent outlines on
+// the original path: fading the finished stamp would change the overlaps.
+const numbers = new Map<string, { canvas: HTMLCanvasElement; width: number }>();
+function numberStamp(text: string, color: string, s: number) {
+  if (!Number.isInteger(s) || s < 1 || s > 12 || !/^\+?\d{1,3}$/.test(text) || typeof document === 'undefined') return;
+  const w = (text.length * 10 + 4) * s;
+  const h = 16 * s;
+  if (w * h > 32_768) return; // Eight RGBA stamps at most: 1 MiB of pixels even with large digits.
+  const key = `${text}/${color}/${s}`;
+  const cached = numbers.get(key);
+  if (cached) return cached;
+  if (!document.fonts?.check('10px Galmuri9', text)) return;
+  // Bound both the number of canvases and their backing stores. Recycle the oldest one.
+  const oldest = numbers.size >= 8 ? numbers.keys().next().value : undefined;
+  const canvas = oldest ? numbers.get(oldest)!.canvas : document.createElement('canvas');
+  if (oldest) numbers.delete(oldest);
+  else canvas.addEventListener('contextlost', () => numbers.clear());
+  canvas.width = w;
+  canvas.height = h;
+  const stamp = canvas.getContext('2d');
+  if (!stamp) return;
+  const width = fxText(stamp, text, canvas.width / 2, 12 * s, s, { font: 'small', scale: 1, color, shadow: 0 });
+  if (width > canvas.width - 2 * s) return;
+  const result = { canvas, width };
+  numbers.set(key, result);
+  return result;
+}
+
 /**
  * A number over a character: `x` the middle of its sprite, `y` its top.
  * 'big' is a blow of a quarter of its health or more; words rise the same way.
@@ -315,10 +345,18 @@ export function floatNumber(
   const scale = kind === 'kill' ? 4 : kind === 'big' ? 3 : 2;
   if (k.a > 0) {
     const base = y - 2 * scale * px + k.dy * scale * px;
-    const width = fxText(ctx, text, x, base, px, {
-      font: 'small', scale, alpha: k.a, shadow: 0,
-      color: kind === 'heal' ? FX_COLORS.heal : kind === 'word' ? color : FX_COLORS.damage,
-    });
+    const ink = kind === 'heal' ? FX_COLORS.heal : kind === 'word' ? color : FX_COLORS.damage;
+    const s = scale * px;
+    const stamp = k.a === 1 && kind !== 'word' ? numberStamp(text, ink, s) : undefined;
+    let width: number;
+    if (stamp) {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.drawImage(stamp.canvas, snap(x, s) - stamp.canvas.width / 2, snap(base, s) - 12 * s);
+      ctx.restore();
+      width = stamp.width;
+    } else width = fxText(ctx, text, x, base, px, { font: 'small', scale, alpha: k.a, shadow: 0, color: ink });
     if (icon) {
       const size = Math.round(FLOAT_ICON * scale * px);
       ctx.globalAlpha = k.a;
@@ -347,7 +385,8 @@ export function floatGlyphs(
   const scale = Math.max(1, Math.round((kind === 'kill' ? 4 : kind === 'big' ? 3 : 2) * px));
   const width = (text.length - 1) * art.advance * scale + art.w * scale;
   const left = snap(x - width / 2, 1);
-  const top = snap(y - 2 * scale + k.dy * scale * px - art.h * scale, 1);
+  // scale already includes device pixels. Match the plain number's rise even on a 3x phone.
+  const top = snap(y + (k.dy - 2 - art.h) * scale, 1);
   ctx.save();
   ctx.globalAlpha = k.a;
   ctx.imageSmoothingEnabled = false;
@@ -357,7 +396,7 @@ export function floatGlyphs(
     ctx.drawImage(art.image, index * art.w, 0, art.w, art.h, left + i * art.advance * scale, top, art.w * scale, art.h * scale);
   }
   if (icon) {
-    const size = Math.min(art.h * scale, Math.round(FLOAT_ICON * (scale / px) * px));
+    const size = Math.min(art.h * scale, FLOAT_ICON * scale);
     icon(ctx, left - size - scale, top + Math.round((art.h * scale - size) / 2), size);
   }
   ctx.restore();

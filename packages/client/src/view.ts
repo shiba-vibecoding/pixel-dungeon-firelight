@@ -4,6 +4,7 @@ import {
   type Look,
 } from '@pd/core';
 import { audio, type Sound } from './audio';
+import { TIMELINES } from './cards';
 import { initialFacing, turnable, turnAt, turnBetween, type Turnable } from './dirs';
 import { BLUNT_MOBS, BLUNT_WEAPONS, BOLT_SOUND, TRAP_SOUND } from './soundmap';
 import { capitalize, t } from './i18n';
@@ -593,9 +594,9 @@ export class View {
       }
     }
     for (const [cell, a] of this.arrivals) if (now - a.at > 1200) this.arrivals.delete(cell);
-    this.floaters = this.floaters.filter((floater) => now - floater.start < 1200);
-    this.flashes = this.flashes.filter((flash) => now - flash.start < (flash.duration ?? 600));
-    this.projectiles = this.projectiles.filter((p) => now - p.start < p.duration);
+    if (this.floaters.length) this.floaters = this.floaters.filter((floater) => now - floater.start < TIMELINES.number.dur);
+    if (this.flashes.length) this.flashes = this.flashes.filter((flash) => now - flash.start < (flash.duration ?? 600));
+    if (this.projectiles.length) this.projectiles = this.projectiles.filter((p) => now - p.start < p.duration);
   }
 
   private shoot(from: number, to: number, sprite: number | null, now: number, color?: string, bolt?: string): void {

@@ -139,7 +139,19 @@
 .pd-avatar-wrap .fl-sigil-badge { position: absolute; left: -2px; top: 40px; z-index: 3; }
 
 /* ---------- 2. The item card: comparing and knowing ---------- */
-.fl-cmp { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2); background: var(--stone-800); box-shadow: inset var(--u) var(--u) 0 var(--void); }
+.fl-cmp { flex: none; display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2); background: var(--stone-800); box-shadow: inset var(--u) var(--u) 0 var(--void); }
+.fl-cmp-stats { width: 100%; table-layout: fixed; border-collapse: collapse; font: var(--text-caption); }
+.fl-cmp-stats th, .fl-cmp-stats td { text-align: right; padding: 1px 2px; overflow-wrap: anywhere; font-weight: 400; }
+.fl-cmp-stats th:first-child { width: 42%; text-align: left; }
+.fl-cmp-stats th { color: var(--ink-muted); }
+.fl-cmp-stats thead { border-bottom: var(--u) solid var(--stone-600); }
+.fl-cmp-stats tr > :last-child, .fl-cmp-cost { color: var(--fire-light); }
+.fl-cmp-stats td.up { color: var(--good); }
+.fl-cmp-stats td.down, .fl-cmp .fl-cmp-heavy, .pd-bag-head .pd-stat.weakened { color: var(--bad); }
+.fl-cmp-stats .fl-gi { margin-right: 3px; vertical-align: middle; }
+.fl-cmp-stats .fl-range { display: block; height: calc(2 * var(--u)); }
+.fl-cmp-stats td:last-child .fl-range i { background: var(--fire-gold); }
+.fl-cmp-stats td .fl-range.unknown i { background: repeating-linear-gradient(to right, var(--ink-muted) 0 calc(2 * var(--u)), transparent calc(2 * var(--u)) calc(4 * var(--u))); }
 .fl-cmp-row { display: grid; grid-template-columns: 7ch 1fr auto; gap: var(--space-2); align-items: center; font: var(--text-caption); }
 .fl-cmp-row .who { color: var(--ink-muted); }
 .fl-cmp-row .num { color: var(--ink); white-space: nowrap; text-align: right; }
@@ -263,8 +275,6 @@
 .fl-chip .fl-gi { margin-right: 2px; }
 .fl-chip.fl-sort { margin-left: auto; }
 /* The item card's pieces. */
-.fl-cmp-verdict { display: flex; align-items: center; gap: 4px; }
-.fl-cmp-verdict.up { color: var(--good); } .fl-cmp-verdict.down { color: var(--bad); }
 .fl-cmp-heavy { display: flex; align-items: flex-start; gap: 4px; }
 .fl-cmp-heavy .fl-gi, .fl-tip .fl-gi { margin-top: 2px; }
 .fl-cmp-row.unknown .num { color: var(--ink-muted); }

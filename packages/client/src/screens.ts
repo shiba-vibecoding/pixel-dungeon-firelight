@@ -1,6 +1,6 @@
 import {
   type Action, BACKPACK_SIZE, balanceTargets, kitTargets, scrollTargets, isBroken, isIdentified, type Hero, inBag, type HeroClass, type Item, itemDef, itemPrice, type ItemRef,
-  itemAt, itemSprite, type ItemKind, levelKnown, maxExp, type MobKind, SUBCLASSES, visiblyCursed, type World, CLASS_ARMOR_OF,
+  heroStr, itemAt, itemSprite, type ItemKind, levelKnown, maxExp, type MobKind, SUBCLASSES, visiblyCursed, type World, CLASS_ARMOR_OF,
 } from '@pd/core';
 import { audio } from './audio';
 import { adjacentFoes, backpackMustClose, gearDrops, keepsOpen, type Place, resolveDrop, SNAP_BACK_MS } from './bagflow';
@@ -380,12 +380,16 @@ export function markWear(node: HTMLElement): void {
 /** An item's description, its curse and weight set apart as warnings, and how worn it is under its numbers. */
 function describedItem(world: World, hero: Hero, item: Item): HTMLElement[] {
   // How near a thing carried is to being known (a count, nothing hidden), and what a meal would waste (infolines.ts).
-  // Part 11: gear from the pack is set beside what is worn (was / will be).
-  const compared = inPack(hero, item) ? compareBlock(hero, item) : null;
+  // See the trade-off before spending either a turn in the pack or gold at a shop.
+  const compared = compareBlock(hero, item, world);
   const extra = [knowLine(world, hero, item), compared, itemDef(item.kind).category === 'food' && inPack(hero, item) ? wasteLine(hero, item) : null].filter((n): n is HTMLElement => n !== null);
-  const base = described(itemInfo(world, hero, item));
-  // Right after the first paragraph, so that it is in view without scrolling the panel.
-  const nodes = [...base.slice(0, 1), ...extra, ...base.slice(1)];
+  const lines = itemInfo(world, hero, item);
+  // The comparison already gives the first paragraph's numbers and shortage. Don't bury the
+  // actions below duplicate text on a phone. Keep a known curse in view above the comparison.
+  const base = described(compared ? lines.slice(1).filter((line) => line !== t.tooHeavy && line !== t.probablyTooHeavy && line !== t.cursedInfo) : lines);
+  const nodes = compared
+    ? [...(visiblyCursed(item) ? described([t.cursedInfo]) : []), ...extra, ...base]
+    : [...base.slice(0, 1), ...extra, ...base.slice(1)];
   const wear = wearOf(world, item);
   if (!wear) return nodes;
   const line = el('div', { className: `pd-durability${wear.left > 0 && wear.left / wear.max <= 0.25 ? ' low' : ''}` },
@@ -423,6 +427,7 @@ export interface MenuOptions {
   onPhoto?: () => void;
   /** How this run counts (labels.ts) as a chip, and the rest of the subtitle («Daily dungeon · d7»); absent in co-op. */
   run?: { label: ReturnType<typeof labelWords>; sub: string };
+  expedition?: HTMLElement;
   /** Sends the co-op session's log with a word from the player; absent alone. */
   onReport?: () => void;
   onExit(): void;
@@ -449,6 +454,7 @@ export function showMenu(options: MenuOptions): void {
       'div',
       { className: 'pd-menu-list' },
       button(t.resume, options.onResume, 'primary'),
+      options.expedition,
       el('div', { className: 'pd-row' }, button(t.meta.journal, options.onJournal), button(t.help, options.onHelp)),
       el('div', { className: 'pd-row' }, button(t.badges, options.onBadges), button(t.mart, options.onMart)),
       options.onPhoto
@@ -1042,6 +1048,8 @@ export interface EndOptions {
   cause: string;
   /** What that cause means, and what the pack held (deathcopy.ts): a line each, under the cause. */
   notes?: readonly string[];
+  /** One actionable clue from the hero's last stand, never shown on a win. */
+  lesson?: string;
   /** How the run counted — «counts», «repeat», «not counted» — and what that means for the boards (labels.ts). */
   label?: ReturnType<typeof labelWords>;
   hero: { name: string; heroClass: HeroClass; lvl: number; depth: number; gold: number; kills: number };
@@ -1090,6 +1098,8 @@ export function showRunEnd(options: EndOptions): void {
         // Under the title: how the run counted, as a chip with its meaning beside it.
         options.label && el('div', { className: 'pd-runtag-line' }, runTag(options.label), el('span', { textContent: options.label.note })),
         options.cause && el('p', { className: 'pd-cause', textContent: options.cause }),
+        !options.victory && options.lesson && el('p', { className: 'pd-info center' },
+          el('span', { className: 'pd-gold', textContent: t.safe.death.lesson.title + ': ' }), options.lesson),
         ...(options.notes ?? []).filter(Boolean).map((note) => el('p', { className: 'pd-info center pd-note', textContent: note })),
         options.place && !options.ranking ? el('p', { className: 'pd-info center pd-gold', textContent: options.place === 1 ? t.newRecord : t.rankPlace(options.place) }) : null,
         el(
@@ -1541,7 +1551,7 @@ export function showBackpack(options: BackpackOptions, choice: BagChoice | null 
     // A foe in view while the pack is open: a small pulsing reminder that the dungeon is not waiting politely.
     seenEnemies(world, hero).length > 0 && el('span', { className: 'pd-bag-foe', role: 'status', textContent: t.bagFoe }),
     el('span', { className: 'pd-stat gold' }, coin, String(hero.gold)),
-    el('span', { className: 'pd-stat' }, el('span', { className: 'pd-stat-label', textContent: t.strength }), String(hero.str)),
+    el('span', { className: `pd-stat${hero.weakened > 0 ? ' weakened' : ''}`, title: hero.weakened > 0 ? t.buffs.weakness : '' }, el('span', { className: 'pd-stat-label', textContent: t.strength }), String(heroStr(hero))),
     closeButton(close),
   );
   // Filters, or in a scroll's choice the question and «cancel».

@@ -16,7 +16,7 @@ export interface MapActions {
   zoomIn(): void;
   zoomOut(): void;
   whole(): void;
-  waypoint(): void;
+  waypoint(frontier: boolean): void;
   /** The photo mode's camera (the phone's; the wide screen's is in the HUD's corner). */
   photo(): void;
   home(): void;
@@ -34,6 +34,8 @@ export class MapControls {
   private readonly zoomOut: HTMLButtonElement;
   private readonly all: HTMLButtonElement;
   private readonly waypoint: HTMLButtonElement;
+  private readonly frontier: HTMLButtonElement;
+  private readonly routes: HTMLElement;
   private readonly camera: HTMLButtonElement;
   private readonly attackButton: HTMLButtonElement;
   private readonly resumeButton: HTMLButtonElement;
@@ -63,31 +65,46 @@ export class MapControls {
     this.all = button('all', t.mapAll, actions.whole);
     this.all.setAttribute('aria-pressed', 'false');
     this.all.setAttribute('aria-keyshortcuts', 'M');
-    this.waypoint = document.createElement('button');
-    this.waypoint.className = 'fl-waypoint';
-    this.waypoint.hidden = true;
-    this.waypoint.onclick = () => {
-      audio.play('click');
-      actions.waypoint();
+    const routes = document.createElement('div');
+    this.routes = routes;
+    routes.className = 'fl-routes';
+    const route = (frontier: boolean): HTMLButtonElement => {
+      const option = document.createElement('button');
+      option.className = 'fl-waypoint';
+      option.hidden = true;
+      option.onclick = () => {
+        audio.play('click');
+        actions.waypoint(frontier);
+      };
+      routes.append(option);
+      return option;
     };
+    this.waypoint = route(false);
+    this.frontier = route(true);
     this.camera = button('photo', P.cameraTitle, actions.photo);
     this.camera.setAttribute('aria-keyshortcuts', 'P');
     this.box.append(this.attackButton, this.resumeButton, this.hero, this.zoomIn, this.zoomOut, this.all, this.camera);
-    root.append(this.box, this.waypoint);
+    root.append(this.box, routes);
   }
 
-  /** One thumb-sized action on the overview only, clear of the zoom controls. */
-  destination(target: Landmark | null, steps: number): void {
-    if (!target) {
-      if (!this.waypoint.hidden) this.waypoint.hidden = true;
-      return;
+  /** While a route is previewed, only that exact route can be confirmed. */
+  destination(target: Landmark | null, explore: boolean, steps: number, toFrontier: boolean): void {
+    const hideStairs = !target || (steps > 0 && toFrontier);
+    const hideFog = !explore || (steps > 0 && !toFrontier);
+    if (this.waypoint.hidden !== hideStairs || this.frontier.hidden !== hideFog) {
+      this.routes.parentElement?.classList.toggle('fl-routing', !hideStairs || !hideFog);
     }
-    const text = steps > 0 ? t.input.path.go(steps) : t.input.path[target];
-    if (this.waypoint.textContent !== text) {
-      this.waypoint.textContent = text;
-      this.waypoint.classList.toggle('ready', steps > 0);
-    }
-    if (this.waypoint.hidden) this.waypoint.hidden = false;
+    if (this.waypoint.hidden !== hideStairs) this.waypoint.hidden = hideStairs;
+    if (this.frontier.hidden !== hideFog) this.frontier.hidden = hideFog;
+    if (!hideStairs && target) this.routeLabel(this.waypoint, t.input.path[target], steps);
+    if (!hideFog) this.routeLabel(this.frontier, t.input.path.frontier, steps);
+  }
+
+  private routeLabel(node: HTMLButtonElement, label: string, steps: number): void {
+    const text = steps ? t.input.path.go(steps) : label;
+    if (node.textContent === text) return;
+    node.textContent = text;
+    node.classList.toggle('ready', steps > 0);
   }
 
   /**

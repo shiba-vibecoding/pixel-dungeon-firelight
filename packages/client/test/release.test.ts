@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Action } from '@pd/core';
 import { ACTIONS_KEPT, describeAction, ERRORS_KEPT, noteAction, noteError, recent, resetActions } from '../src/diag';
 import { compareVersions, newsDue } from '../src/news';
-import { CURRENT, RELEASES } from '../src/releases';
+import { CURRENT, RELEASES, releaseOf } from '../src/releases';
 import { CAMP_EN, ordinal } from '../src/i18n-camp';
 import { CAMP_RU } from '../src/i18n-camp.ru';
 import { unclaimed } from '../src/checked';
@@ -24,13 +24,22 @@ describe('the news data', () => {
     }
   });
 
-  it('is Firelight 3.0: a major update with its banner words and four main items', () => {
-    expect(CURRENT.version).toBe('3.0');
-    expect(CURRENT.major).toBe(true);
-    expect(CURRENT.main).toHaveLength(4);
-    expect(CURRENT.title).toEqual({ ru: 'У костра', en: 'Firelight' });
-    expect(CURRENT.kick?.en && CURRENT.kick.ru && CURRENT.sub?.en && CURRENT.sub.ru).toBeTruthy();
-    for (const item of CURRENT.main!) expect(item.title.ru && item.title.en && item.text.ru && item.text.en).toBeTruthy();
+  it('announces Expeditions in 3.1 without showing the season reset banner again', () => {
+    expect(CURRENT.version).toBe('3.1');
+    expect(CURRENT.major).not.toBe(true);
+    expect(CURRENT.notice).toBeUndefined();
+    expect(CURRENT.changes[0]!.text.ru).toContain('Экспедиция');
+    expect(CURRENT.changes[0]!.text.en).toContain('Expedition');
+  });
+
+  it('keeps Firelight 3.0 as a major update with its banner words and four main items', () => {
+    const release = releaseOf('3.0')!;
+    expect(release.version).toBe('3.0');
+    expect(release.major).toBe(true);
+    expect(release.main).toHaveLength(4);
+    expect(release.title).toEqual({ ru: 'У костра', en: 'Firelight' });
+    expect(release.kick?.en && release.kick.ru && release.sub?.en && release.sub.ru).toBeTruthy();
+    for (const item of release.main!) expect(item.title.ru && item.title.en && item.text.ru && item.text.en).toBeTruthy();
   });
 
   it('has the same screens’ strings in Russian as in English, none empty', () => {
@@ -51,6 +60,13 @@ describe('the news data', () => {
 
 describe('when the news are shown', () => {
   const facts = { local: null, veteran: true, current: '3.0' };
+
+  it('shows 3.1 once to a returning 3.0 player, including across devices', () => {
+    const returning = { ...facts, local: '3.0', current: CURRENT.version };
+    expect(newsDue(returning)).toBe('show');
+    expect(newsDue({ ...returning, local: CURRENT.version })).toBe('none');
+    expect(newsDue({ ...returning, server: CURRENT.version })).toBe('none');
+  });
 
   it('compares dotted versions as numbers', () => {
     expect(compareVersions('2.4', '2.10')).toBeLessThan(0);

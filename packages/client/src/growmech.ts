@@ -1,4 +1,4 @@
-import { type Hero, HUNGRY, itemDef, STARVING, type World } from '@pd/core';
+import { type Hero, heroStr, HUNGRY, itemDef, STARVING, type World } from '@pd/core';
 import { audio } from './audio';
 import { h, hb } from './growdom';
 import { gi } from './growicons';
@@ -195,14 +195,14 @@ function keyCard(hero: Hero): Card {
 function strengthCard(hero: Hero): Card {
   const weapon = hero.weapon ? strengthEffects(hero, hero.weapon) : null;
   return {
-    state: T(`Ваша сила: ${hero.str}`, `Your strength: ${hero.str}`),
+    state: T(`Ваша сила: ${heroStr(hero)}`, `Your strength: ${heroStr(hero)}`),
     rule: T('не хватает n: точность ÷1,5ⁿ; лишняя: +0…n урона', 'short by n: accuracy ÷1.5ⁿ; spare: +0…n damage'),
     blocks: [rows([
       [T('оружие: не хватает n', 'weapon: short by n'), T('точность ÷1,5ⁿ, удар ×1,2ⁿ медленнее', 'accuracy ÷1.5ⁿ, blow ×1.2ⁿ slower')],
       [T('доспех: не хватает n', 'armour: short by n'), T('уклонение ÷1,5ⁿ, шаг ×1,3ⁿ медленнее', 'evasion ÷1.5ⁿ, step ×1.3ⁿ slower')],
       [T('лишняя сила', 'spare strength'), T('+0…n урона (кроме охотницы)', '+0…n damage (not a huntress)')],
       [T('каждое улучшение', 'each upgrade'), T('требование вещи −1', 'the thing\'s requirement −1')],
-      ...(weapon ? [[T('ваше оружие', 'your weapon'), weapon.spare > 0 ? T(`+0…${weapon.spare} урона`, `+0…${weapon.spare} damage`) : weapon.short > 0 ? T(`не хватает ${weapon.short}`, `short by ${weapon.short}`) : T('в самый раз', 'just right')] as const] : []),
+      ...(weapon ? [[T('ваше оружие', 'your weapon'), weapon.bonusDamage ? T(`+0…${weapon.bonusDamage} урона`, `+0…${weapon.bonusDamage} damage`) : weapon.short > 0 ? T(`не хватает ${weapon.short}`, `short by ${weapon.short}`) : T('силы хватает', 'strong enough')] as const] : []),
     ])],
     tip: T('Пока уровень вещи скрыт, требование показано для обычной вещи со знаком «?».', 'While a thing\'s level is hidden, its requirement is a plain one\'s, marked «?».'),
   };

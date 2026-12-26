@@ -1,5 +1,5 @@
 import { findPath, type Level } from '@pd/core';
-import type { Landmark } from './waypoint';
+import type { PreviewTarget } from './waypoint';
 import { type HeldKey, interruptWalk, type Walking } from './interrupt';
 
 /*
@@ -94,7 +94,7 @@ export function verdict(planned: number, cell: number, needs: boolean): Verdict 
 
 /** The route shown and waiting for its second tap. */
 export class PathPreview {
-  landmark: Landmark | null = null;
+  landmark: PreviewTarget | null = null;
   /** The target cell (-1: none), the route to it, and where the hero stood (and on which floor) when it was planned. */
   cell = -1;
   path: readonly number[] = [];
@@ -107,7 +107,7 @@ export class PathPreview {
     return this.cell >= 0;
   }
 
-  show(cell: number, path: readonly number[], from: number, depth: number, now: number, landmark: Landmark | null = null): void {
+  show(cell: number, path: readonly number[], from: number, depth: number, now: number, landmark: PreviewTarget | null = null): void {
     this.landmark = landmark;
     this.cell = cell;
     this.path = path;

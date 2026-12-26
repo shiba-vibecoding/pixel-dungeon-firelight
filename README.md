@@ -16,10 +16,18 @@
 - **Play:** [@pixel_dungeon_gamebot](https://t.me/pixel_dungeon_gamebot) in Telegram.
 - **Base:** the original Pixel Dungeon 1.9.2a. The rules are ported faithfully, with the same four heroes, items, monsters and bosses. Firelight is the polished vanilla: no stack of extra items. New ideas will arrive one at a time, each redone our own way.
 
+## New in 3.1 · Expedition
+
+At camp, choose **Expedition** and pick a hero, challenges and one of six boons. Each boon gives you a goal. Take the **Whetstone** for a +1 starting weapon and try to defeat 20 enemies. Send a friend the code or link to start in the same dungeon with the same rules. You share the starting conditions, not your progress.
+
+Expeditions have a separate save on this device. They grant no rewards, stay off the boards and leave your daily attempt intact. The current season continues.
+
+In classic solo runs, tap **Explore** on the full map outside combat to plot a route along known tiles to the fog. You can also compare gear in your pack or at the shop and get a tip based on how your last run ended.
+
 ## What Firelight adds
 - **A lit HD-2D world.** The dungeon is a 3D diorama in Three.js: walls have height, and torches, lava, fire and magic cast real light and shadow. Heroes and monsters stay the original's flat pixel sprites. The camera sits at a fixed 70° with no sway.
 - **Fair daily dungeon.** One dungeon for everyone each day, one attempt that counts. The daily seed is a server secret, so nobody can scout it ahead.
-- **Server-checked runs.** The server replays every run from the player's moves. A death can't be undone by reloading, and edits on the device are rolled back.
+- **Server-checked runs.** The server replays ranked runs from the player's moves. A death can't be undone by reloading, and edits on the device are rolled back.
 - **Competition.** Daily, weekly, all-time and season boards, cups for the top places, and a day streak with freezes. Every row shows the hero as the player dressed them.
 - **The hero's one-liners.** Foul-mouthed, funny lines after kills, on traps and when starving, with a clean mode and an off switch.
 - **Our own music and sounds.** All of it is synthesised in code, down to the crackle of the camp fire.

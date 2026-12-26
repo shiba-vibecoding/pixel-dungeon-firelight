@@ -28,6 +28,74 @@ const body = (n: number) => ({ kind: 'rat', cell: 100 + n, flip: n % 2 === 0, se
 const plain = (b: { kind: string; cell: number; flip: boolean; seed: number; hits: number }) => ({ kind: b.kind, cell: b.cell, flip: b.flip, seed: b.seed, hits: b.hits });
 
 describe('the gore that stays', () => {
+  it('keeps each slot and account separate, and clears only the replayed slot on the same map', () => {
+    const mem = new Memory();
+    const g = new Gore();
+    g.setStore(new GoreStore(mem));
+    const trip = 'pd-expedition-1';
+    const seed = '15:';
+    for (const [slot, n] of [['solo', 1], ['daily', 2], [trip, 3], ['pd-expedition-10', 4]] as const) {
+      g.bind(seed, 1, true, slot);
+      g.addBody(body(n), 0);
+      g.bind(seed, 2, false, slot);
+      g.stainDoor(n);
+    }
+    g.bind(seed, 1, false, trip);
+    expect(g.data.bodies[0]?.cell).toBe(103);
+    g.bind(seed, 1, true, trip);
+    expect(g.data.bodies).toEqual([]);
+    g.bind(seed, 2, false, trip);
+    expect(g.data.doors.size).toBe(0);
+    for (let i = 0; i < 12; i++) g.bind(trip + ':' + i, 1, true, trip);
+    g.flush();
+    expect(mem.length).toBe(6);  // empty depths take no space
+    const reloaded = new Gore();
+    reloaded.setStore(new GoreStore(mem));
+    reloaded.bind(seed, 2, false, 'solo');
+    expect(reloaded.data.doors.get(1)).toBe(1);
+    reloaded.bind(seed, 1, false, 'daily');
+    expect(reloaded.data.bodies[0]?.cell).toBe(102);
+    reloaded.bind(seed, 1, false, 'pd-expedition-10');
+    expect(reloaded.data.bodies[0]?.cell).toBe(104);
+  });
+
+  it('limits heavy splatter across slots and never evicts journals or the actual save', () => {
+    const mem = new Memory();
+    const g = new Gore();
+    g.setStore(new GoreStore(mem));
+    mem.setItem('pd-grow:@solo:42:', 'journal');
+    mem.setItem('pd-solo', 'save');
+    for (const slot of ['daily', 'solo', 'pd-expedition-1']) {
+      for (let depth = 1; depth <= 8; depth++) {
+        g.bind('42:', depth, depth === 1, slot);
+        g.data.splats = Array(MAX_SPLATS).fill(poolSplat(150, 128, 12, 0x7a0e0e));
+      }
+    }
+    g.flush();
+    expect([...mem.map.values()].reduce((sum, text) => sum + text.length, 0)).toBeLessThan(360_000);
+    expect(mem.getItem('pd-grow:@solo:42:')).toBe('journal');
+    expect(mem.getItem('pd-solo')).toBe('save');
+    const again = new Gore();
+    again.setStore(new GoreStore(mem));
+    again.bind('42:', 8, false, 'pd-expedition-1');
+    expect(again.data.splats).toHaveLength(MAX_SPLATS);
+  });
+
+  it('brings along all the depths of an old save on first resume', () => {
+    const mem = new Memory();
+    const store = new GoreStore(mem);
+    const g = new Gore();
+    g.setStore(store);
+    store.save('7:abc', 1, { ...emptyData(), bodies: [body(5)] });
+    store.save('7:abc', 2, { ...emptyData(), bodies: [body(6)] });
+    g.bind('7:abc', 1, false, 'solo');
+    expect(g.data.bodies[0]?.cell).toBe(105);
+    g.bind('7:abc', 2, false, 'solo');
+    expect(g.data.bodies[0]?.cell).toBe(106);
+    expect(store.load('7:abc', 1).bodies).toEqual([]);
+    expect(store.load('7:abc', 2).bodies).toEqual([]);
+  });
+
   it('saves and reloads the same bodies, splats and water stain', () => {
     const mem = new Memory();
     const a = new Gore();

@@ -40,6 +40,19 @@ const fix = (ru: string, en: string): Change => ({ tag: 'fix', text: { ru, en } 
 
 export const RELEASES: readonly Release[] = [
   {
+    version: '3.1',
+    changes: [
+      add('«Экспедиция» на Привале: выберите героя, испытания и один из шести даров. У каждого дара своя цель. Например, с Точилом нужно победить 20 врагов.', 'Start an Expedition at camp. Pick a hero, challenges and one of six boons. Each boon has a goal: with the Whetstone, defeat 20 enemies.'),
+      add('Отправьте другу код или ссылку на экспедицию. Старт у вас будет одинаковый, а как далеко вы зайдёте — зависит от вас.', 'Send a friend your expedition code or link. You’ll start on equal footing. Who can make it further?'),
+      now('У экспедиции отдельное сохранение на этом устройстве. Она не идёт в зачёт и не тратит попытку дня. Сезон продолжается.', 'Expeditions have a separate save on this device. They’re unranked and don’t use your daily attempt. The season continues.'),
+      add('В классическом одиночном забеге вне боя откройте полную карту и нажмите «К туману». Маршрут ведёт по знакомым клеткам до края разведанной области.', 'Outside combat in a classic solo run, open the full map and tap Explore. The route follows known tiles to the edge of explored ground.'),
+      add('В рюкзаке и лавке можно сравнить оружие и доспехи с надетыми. Проверьте, как изменится скорость атаки и сколько времени займёт смена снаряжения.', 'Compare weapons and armour in your pack or at the shop with what you’re wearing. Check attack speed and how long it takes to switch gear.'),
+      add('После поражения вы можете увидеть подсказку к следующей попытке. Например, игра напомнит об опознанном зелье лечения, которое осталось в рюкзаке.', 'After a defeat you may see a tip for your next attempt, like a reminder about an identified healing potion left in your pack.'),
+      now('Снизили нагрузку при отрисовке тумана и чисел урона. На экранах разной плотности числа всплывают на одинаковую высоту.', 'Drawing fog and damage numbers takes less work. Damage numbers now float up the same distance at different screen densities.'),
+      fix('Если сохранение экспедиции изменилось в другой вкладке, перед стартом игра попросит проверить выбор.', 'If your expedition save changes in another tab while you’re choosing a run, the game asks you to check your choice before starting.'),
+    ],
+  },
+  {
     version: '3.0',
     major: true,
     kick: { ru: 'Новый сезон', en: 'A new season' },

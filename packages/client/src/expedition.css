@@ -1,0 +1,38 @@
+.pd-camp .fl-exp-open .pd-item { --u: 2px; }
+.pd-camp .pd-row .fl-exp-open .pd-item { display: none; }
+.pd-camp .fl-exp-open { color: var(--gold); }
+.fl-exp-body { display: flex; flex-direction: column; gap: 8px; }
+.fl-exp-body > *, .fl-exp > .pd-row { flex: none; }
+.fl-exp-body .pd-note, .fl-exp-status .pd-note { margin: 0; line-height: 1.25; }
+.fl-exp-crew, .fl-exp-gifts { display: grid; gap: 3px; grid-template-columns: repeat(4, 1fr); }
+.fl-exp-gifts { grid-template-columns: repeat(6, 1fr); }
+.fl-exp-crew button, .fl-exp-gifts button {
+  display: grid; place-items: center; min-height: 46px; background: var(--stone-900);
+  clip-path: var(--notch); box-shadow: inset 0 0 0 2px var(--stone-600);
+}
+.fl-exp-crew i {
+  width: 36px; height: 44px; image-rendering: pixelated; background: var(--atlas-avatars) no-repeat;
+  background-size: 192px 48px; background-position: calc(var(--av) * -36px) 2px;
+}
+.fl-exp-gifts .pd-item { --u: 2px; }
+.fl-exp [aria-pressed=true] { background: #49341c; box-shadow: inset 0 0 0 2px var(--gold); }
+.fl-exp-body button:disabled { opacity: .43; }
+.fl-exp-body button:focus-visible { box-shadow: inset 0 0 0 3px var(--focus); }
+.fl-exp-line { font: var(--text-body); color: var(--gold); text-align: center; }
+.fl-exp-effect, .fl-exp-status {
+  background: var(--stone-900); clip-path: var(--notch); padding: 8px; text-align: center;
+  display: grid; gap: 4px;
+}
+.fl-exp-status .pd-button { white-space: pre-line; font: var(--text-caption); padding: 4px; }
+.fl-exp-body summary { padding: 10px 4px; cursor: pointer; color: var(--ink); font: var(--text-label); }
+.fl-exp .fl-exp-code { display: grid; align-items: center; gap: 4px; grid-template-columns: 1fr auto; }
+.fl-exp .pd-input { width: 100%; min-width: 0; padding: 0 4px; text-align: center; text-transform: uppercase; }
+.fl-exp .pd-input[aria-invalid], .fl-exp [role=alert] { color: var(--danger); }
+.fl-exp .pd-button { white-space: normal; padding: 4px; }
+.fl-exp .pd-button.quiet { font: var(--text-caption); }
+@media (max-width: 359px) {
+  .fl-exp .pd-button, .fl-exp .pd-input, .pd-camp .pd-row .fl-exp-open { font: var(--text-caption); }
+}
+@media (max-height: 580px) {
+  .fl-exp, .fl-exp-body { gap: 5px; }
+}

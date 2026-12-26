@@ -1,4 +1,4 @@
-import { armorStats, createItem, type Hero, type Item, levelKnown, type World, weaponStats } from '@pd/core';
+import { armorStats, createItem, type Hero, HERO_CLASSES, heroWeapon, type Item, levelKnown, type World, weaponStats } from '@pd/core';
 import { h } from './growdom';
 import { gi } from './growicons';
 import { chronicleLine } from './growknow';
@@ -43,7 +43,7 @@ export function findsOf(world: World, mem: GrowMem): Array<{ icon: HTMLElement; 
 export function growthCard(o: GrowthCardOptions): HTMLElement {
   const { hero } = o;
   const p = passportOf(hero, o.start);
-  const startWeapon = weaponStats(createItem(hero.heroClass === 'warrior' ? 'weapon.shortSword' : hero.heroClass === 'mage' ? 'weapon.knuckles' : 'weapon.dagger'));
+  const startWeapon = weaponStats(createItem(HERO_CLASSES[hero.heroClass].weapon));
   const startArmor = armorStats(createItem('armor.cloth')).dr;
   const grid = h('div', 'fl-growrow');
   const row = (icon: string, name: string, was: number, is: number, mark = ''): void => {
@@ -53,7 +53,8 @@ export function growthCard(o: GrowthCardOptions): HTMLElement {
   row('hp', G.end.health, p.ht[0], p.ht[1]);
   row('str', G.end.strength, p.str[0], p.str[1]);
   if (hero.armor) row('dr', G.end.armor, startArmor, armorStats(shown(hero.armor)).dr, levelKnown(hero.armor) ? '' : '?');
-  if (hero.weapon) row('dmg', G.end.bestHit, startWeapon.max, weaponStats(shown(hero.weapon)).max, levelKnown(hero.weapon) ? '' : '?');
+  // Darts, javelins and boomerangs can be held too; they have no melee tier.
+  if (hero.weapon) row('dmg', G.end.bestHit, startWeapon.max, heroWeapon({ ...hero, weapon: shown(hero.weapon) }).max, levelKnown(hero.weapon) ? '' : '?');
   const best = h('div', 'fl-best',
     ...(hero.weapon ? [o.slotOf(hero.weapon), h('span', 'nm', o.nameOf(hero.weapon))] : []),
     ...(hero.armor ? [o.slotOf(hero.armor), h('span', 'nm', o.nameOf(hero.armor))] : []));

@@ -1,8 +1,8 @@
 import {
   act, type Action, addHero, applyBoon, applyEvent, type Bones, type ClientMessage, createWorld, dailyRules, type Effect, fingerprint, giveBones, heroById,
-  type HeroClass,
+  BOONS, type BoonId, dayOf, type HeroClass,
   LIVE_CALM_MS, liveBeatMs, liveReady, liveTick,
-  type Look, restartWorld, RULES_VERSION, type ServerMessage, type Signal, type World,
+  type Look, practiceSeed, RULES_VERSION, type ServerMessage, type Signal, type World,
 } from '@pd/core';
 import type { RunApi, RunMeta, SyncAnswer } from './checked';
 import { noteAction, resetActions } from './diag';
@@ -156,19 +156,29 @@ export function forgetSolo(key: string): void {
  * @param challenges the challenges of a fresh run (a bit mask; see Challenges in the core)
  * @param bones a fallen hero's bones for a fresh run to hold (bones.ts), read when the run starts
  * @param copy which copy of the game this is (the page's own token; the tests bring their own): the lease on the device and the server's owner token are named by it
+ * @param replace start fresh without dropping the previous checkpoint before its successor is written
  */
 export function soloSession(
   key: string | null, heroClass: HeroClass, newSeed: () => number, name = 'Hero', challenges = 0,
   bones: () => Bones | null = () => null, live = false, checkOptions?: CheckOptions, daily?: string, copy: string = INSTANCE,
+  customBoon?: BoonId, replace = false,
 ): Session {
   // A problem report's log is of the run played now.
   resetActions();
-  const fresh = (): World => {
-    // The daily dungeon played without the server keeps the day's rules all the same (daily.ts).
+  const fresh = (previous?: World, fallback?: RunMeta): World => {
+    // The old hero may have been resumed from a save or taken back from another
+    // tab. The choices in camp belong to the next new game, not this retry.
     const rules = daily ? dailyRules(daily) : null;
-    const world = createWorld(newSeed(), rules ? rules.challenge : challenges, live);
-    const hero = addHero(world, { id: 'me', name, heroClass });
-    if (rules) applyBoon(world, hero, rules.boon);
+    const player = previous && heroById(previous, 'me');
+    // Only public expeditions replay the exact seed. A checked daily fallback
+    // uses the practice map, never the seed of the server's run.
+    const replay = previous && customBoon && !daily && !checkOptions;
+    const seed = fallback?.slot === 'daily' ? practiceSeed(fallback.date ?? daily ?? dayOf(Date.now()))
+      : replay ? previous.run.seed : newSeed();
+    const world = createWorld(seed, previous?.challenges ?? rules?.challenge ?? challenges, previous ? Boolean(previous.live) : live);
+    const hero = addHero(world, { id: 'me', name: player?.name ?? name, heroClass: player?.heroClass ?? heroClass });
+    const boon = previous ? BOONS.find((id) => id === previous.boon) : rules?.boon ?? customBoon;
+    if (boon) applyBoon(world, hero, boon);
     const left = bones();
     if (left) giveBones(world, left);
     return world;
@@ -373,7 +383,7 @@ export function soloSession(
   document.addEventListener('visibilitychange', shown);
   addEventListener('online', back);
 
-  const resumed = !checkOptions?.world && read?.run && playable(read.run) ? read.run : null;
+  const resumed = !replace && !checkOptions?.world && read?.run && playable(read.run) ? read.run : null;
   const session: Session = {
     mode: 'solo',
     world: checkOptions?.world ?? resumed?.world ?? fresh(),
@@ -417,20 +427,20 @@ export function soloSession(
       }
     },
     restart() {
-      if (superseded) return;
+      if (closed || superseded || (lease && !lease.check())) return;
       if (checkOptions && check) {
         // A checked run's successor comes from the server too; failing that, the device plays one alone.
         const old = check.meta.id;
         void checkOptions.renew().then((next) => {
-          if (closed || superseded || !check || check.meta.id !== old) return;
+          if (closed || superseded || !check || check.meta.id !== old || (lease && !lease.check())) return;
           if (next) {
             session.world = next.world;
             check = { meta: next.run, log: [] };
             claim = true;
             verify = true;
           } else {
+            session.world = fresh(session.world!, check.meta);
             check = null;
-            restartWorld(session.world!, newSeed());
           }
           answer = null;
           offline = false;
@@ -441,9 +451,10 @@ export function soloSession(
         });
         return;
       }
-      restartWorld(session.world!, newSeed());
-      const left = bones();
-      if (left) giveBones(session.world!, left);
+      // Rebuild local runs through the starting kit. In-place restart used to leave
+      // the old boon label, but none of the items or identification it promised.
+      session.world = fresh(session.world!, checkOptions?.meta);
+      pending = [];
       session.generation++;
       save();
     },
@@ -469,22 +480,32 @@ export function soloSession(
     },
     takeBack() {
       if (!superseded || closed) return;
-      const how = superseded;
+      if (superseded === 'window' && key && storage) {
+        // The copy that took the run has played on: its save is the run now, not this copy's world.
+        const found = carriedOn(readSlot(storage, key));
+        if (!found || (found.check && !checkOptions)) {
+          // A game finished or discarded in another tab must stay gone.
+          // A checked replacement needs a fresh launch with its own API, too.
+          dispatchEvent(new Event('pd-slot-ended'));
+          return;
+        }
+        lease!.claim();
+        if (!lease!.held()) return;
+        // The other tab could have finished a turn during our claim.
+        const taken = readSlot(storage, key);
+        if (!taken.run || !playable(taken.run) || (taken.run.check && !checkOptions)) {
+          dispatchEvent(new Event('pd-slot-ended'));
+          return;
+        }
+        keeper = new SlotKeeper(storage, key, taken.gen);
+        session.world = taken.run.world;
+        check = taken.run.check && checkOptions ? { meta: { ...taken.run.check.meta }, log: [...taken.run.check.log] } : null;
+        pending = [];
+        session.generation++;
+      }
       superseded = null;
       offline = false;
       retryMs = 0;
-      if (how === 'window' && key && storage) {
-        // The copy that took the run has played on: its save is the run now, not this copy's world.
-        lease!.claim();
-        const taken = readSlot(storage, key);
-        keeper = new SlotKeeper(storage, key, taken.gen);
-        if (taken.run && playable(taken.run)) {
-          session.world = taken.run.world;
-          check = taken.run.check && checkOptions ? { meta: { ...taken.run.check.meta }, log: [...taken.run.check.log] } : null;
-          pending = [];
-          session.generation++;
-        }
-      }
       // A checked run says to the server that this copy plays again; it answers with its own word if the run went on elsewhere.
       claim = check !== null;
       verify = check !== null;
@@ -540,6 +561,13 @@ export function soloSession(
   if (session.world!.live) clock = window.setTimeout(tick, 16);
   // The run as it stands (a run brought back from the journal, or from a damaged save's backup, is written whole at once).
   save();
+  // The slot's write cursor targets the opposite twin. Once a newer snapshot
+  // has actually landed locally (not just been queued for the mirror), replace
+  // the old backup too. An interrupted write still leaves a complete run.
+  if (replace && key && storage && read && (read.run || read.stale || read.damaged) && lease?.held()) {
+    const saved = readSlot(storage, key).run;
+    if (saved && saved.gen === read.gen + 1 && saved.world.run.seed === session.world!.run.seed) save();
+  }
   if (resumed && read?.recovered) dispatchEvent(new CustomEvent('pd-save-recovered', { detail: read.recovered }));
   // A checked run carried on: the server's copy is checked against this one at once.
   if (check) void syncNow();

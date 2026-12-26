@@ -1,5 +1,6 @@
 import { type Effect, type Hero, itemDef, type Item, type ItemKind, type Mob, type MobKind, MOBS, type World } from '@pd/core';
 import { type ChronicleEntry, chronicleOf, descent } from './growth';
+import { memoryPrefix } from './gore';
 import type { StorageLike } from './savestore';
 
 /*
@@ -8,7 +9,7 @@ import type { StorageLike } from './savestore';
  * how often each was used, the monsters met, the chronicle and the hero's growth by depth.
  *
  * Kept per run in local storage under one small key (a few KB): written a moment after a change and when the page is left,
- * never in the way of the saved run — a write that does not fit lets go of the records of other runs and then gives up in silence
+ * never in the way of the saved run — a write that does not fit gives up in silence
  * (savestore.ts evictable lists these keys first). The pure part (reducers) takes the effects the core sends; nothing here asks the
  * world for what the player does not know: a look is kept as «potion:7», never joined with the kind it hides under.
  */
@@ -203,7 +204,7 @@ export class GrowStore {
     }
   }
 
-  /** Writes the record; when the storage refuses, the records of other runs go first, then this one waits for the next time. */
+  /** A refused cache write must not erase the other slots' chronicles. The game save may reclaim space via savestore. */
   save(run: string, mem: GrowMem): boolean {
     const s = this.storage;
     if (!s) return false;
@@ -214,27 +215,24 @@ export class GrowStore {
       s.setItem(key, text);
       return true;
     } catch {
-      // Full: other runs' records are the least needed.
+      return false;
     }
-    for (const other of this.keys().filter((k) => k !== key)) {
-      try {
-        s.removeItem(other);
-        s.setItem(key, text);
-        return true;
-      } catch {
-        // Not enough yet.
-      }
-    }
-    return false;
   }
 
-  /** Keeps this run's record and the newest other one; the rest are let go (a new run begun). */
-  prune(run: string): void {
+  /** One run per save slot. Older unscoped records stay available until their first resume. */
+  prune(run: string, slot = ''): void {
     const s = this.storage;
     if (!s) return;
     try {
+      const prefix = GROW_PREFIX + memoryPrefix(slot);
+      if (slot) {
+        for (const key of this.keys()) {
+          if (key.startsWith(prefix) && key !== GROW_PREFIX + run) s.removeItem(key);
+        }
+        return;
+      }
       const others = this.keys()
-        .filter((k) => k !== GROW_PREFIX + run)
+        .filter((k) => !k.startsWith(GROW_PREFIX + '@') && k !== GROW_PREFIX + run)
         .map((key) => ({ key, at: (JSON.parse(s.getItem(key) ?? '{}') as { at?: number }).at ?? 0 }))
         .sort((a, b) => b.at - a.at);
       for (const old of others.slice(MAX_RUNS - 1)) s.removeItem(old.key);
@@ -290,13 +288,27 @@ export class Grow {
   }
 
   /** Brings the run's record up; the run left is saved first. `fresh`: a run just begun, any record under its key is stale. */
-  bind(run: string, fresh: boolean): void {
-    if (run === this.run && !fresh) return;
+  bind(run: string, fresh: boolean, slot = ''): void {
+    const scoped = memoryPrefix(slot) + run;
+    if (scoped === this.run && !fresh) return;
     this.flush();
-    this.run = run;
-    if (fresh) this.store.forget(run);
-    this.mem = this.store.load(run);
-    this.store.prune(run);
+    this.run = scoped;
+    this.lights.clear();
+    this.store.prune(scoped, slot);
+    if (fresh) {
+      this.store.forget(scoped);
+      if (slot) this.store.forget(run);
+      this.mem = emptyMem();
+    } else {
+      this.mem = this.store.load(scoped);
+      if (slot && !this.mem.at) {
+        const old = this.store.load(run);
+        if (old.at) {
+          this.mem = old;
+          if (this.store.save(scoped, old)) this.store.forget(run);
+        }
+      }
+    }
     this.version++;
     this.changed();
   }

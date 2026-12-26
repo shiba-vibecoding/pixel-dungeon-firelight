@@ -93,8 +93,14 @@ export interface StorageLike {
 }
 
 const PREFIX = 'pd-gore:';
+// At most a quarter of the startup storage budget for blood and bodies across all slots.
+const CACHE_CHARS = 360_000;
 /** The start of every record's key. */
 export const GORE_PREFIX = PREFIX;
+
+/** Separate the caches of the different save slots, even for two identical seeds.
+ * The colon at the end of the prefix keeps different accounts apart. */
+export const memoryPrefix = (slot: string): string => slot ? '@' + slot + ':' : '';
 
 /** The run and depth a record's key is of (a run's name has colons in it: the depth is after the last one); null for a key that is not a record. */
 export function goreKeyInfo(key: string): { run: string; depth: number } | null {
@@ -115,6 +121,10 @@ interface Saved {
 }
 
 export class GoreStore {
+  // Avoid reading all floors on each write. Refresh on a run change, when another tab
+  // may have played; the save store remains authoritative if the device runs out of space.
+  private readonly sizes = new Map<string, number>();
+
   constructor(private readonly storage: StorageLike | null) {}
 
   private key(run: string, depth: number): string {
@@ -140,6 +150,18 @@ export class GoreStore {
   }
 
   save(run: string, depth: number, data: GoreData): void {
+    const s = this.storage;
+    if (!s) return;
+    const key = this.key(run, depth);
+    if (!data.bodies.length && !data.splats.length && !data.water.size && !data.heaps.size && !data.doors.size) {
+      try {
+        s.removeItem(key);
+        this.sizes.delete(key);
+      } catch {
+        // Storage is private.
+      }
+      return;
+    }
     const saved: Saved = {
       b: data.bodies.slice(-MAX_BODIES).map((b) => [b.kind, b.cell, b.flip ? 1 : 0, b.seed, b.hits]),
       s: data.splats.slice(-MAX_SPLATS).map((s) => [s.layer, s.x, s.y, s.w, s.h, s.rgb]),
@@ -148,23 +170,52 @@ export class GoreStore {
       d: [...data.doors],
     };
     try {
-      this.storage?.setItem(this.key(run, depth), JSON.stringify(saved));
+      const text = JSON.stringify(saved);
+      s.setItem(key, text);
+      this.sizes.delete(key);
+      this.sizes.set(key, key.length + text.length);
+      let total = 0;
+      for (const size of this.sizes.values()) total += size;
+      for (const [other, size] of this.sizes) {
+        if (total <= CACHE_CHARS || other === key) break;
+        s.removeItem(other);
+        this.sizes.delete(other);
+        total -= size;
+      }
     } catch {
       // Full, or private: this visit only.
     }
   }
 
-  /** A new run: every record of another run is let go (and, with `run` undefined, all of them). */
-  forgetOthers(run: string | undefined): void {
+  /** One run per slot. Bring old, unscoped records along when that run is first resumed. */
+  bind(run: string, fresh: boolean, slot: string): void {
     const s = this.storage;
     if (!s) return;
     try {
-      const doomed: string[] = [];
+      const prefix = memoryPrefix(slot);
+      const keys: string[] = [];
+      this.sizes.clear();
       for (let i = 0; i < s.length; i++) {
         const k = s.key(i);
-        if (k?.startsWith(PREFIX) && (run === undefined || !k.startsWith(`${PREFIX}${run}:`))) doomed.push(k);
+        if (k?.startsWith(PREFIX)) keys.push(k);
       }
-      for (const k of doomed) s.removeItem(k);
+      for (const key of keys) {
+        const info = goreKeyInfo(key);
+        if (!info) continue;
+        if (slot && info.run === run) {
+          const next = this.key(prefix + run, info.depth);
+          const data = s.getItem(key);
+          if (!fresh && data && !s.getItem(next)) {
+            s.setItem(next, data);
+            this.sizes.set(next, next.length + data.length);
+          }
+          s.removeItem(key);
+        } else if ((slot ? info.run.startsWith(prefix) : !info.run.startsWith('@')) && (fresh || info.run !== prefix + run)) {
+          s.removeItem(key);
+        } else {
+          this.sizes.set(key, key.length + (s.getItem(key)?.length ?? 0));
+        }
+      }
     } catch {
       // Nothing to forget.
     }
@@ -196,13 +247,13 @@ export class Gore {
   }
 
   /** Brings the record of this run's depth up (the old one saved). `fresh`: a run just begun, nothing of an earlier one is kept. */
-  bind(run: string, depth: number, fresh: boolean): void {
+  bind(run: string, depth: number, fresh: boolean, slot = ''): void {
     this.flush();
-    if (fresh) this.store.forgetOthers(undefined);
-    else if (run !== this.run) this.store.forgetOthers(run);
-    this.run = run;
+    const scoped = memoryPrefix(slot) + run;
+    if (fresh || scoped !== this.run) this.store.bind(run, fresh, slot);
+    this.run = scoped;
     this.depth = depth;
-    this.data = this.store.load(run, depth);
+    this.data = fresh ? emptyData() : this.store.load(scoped, depth);
     this.version++;
   }
 

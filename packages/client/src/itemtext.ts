@@ -1,6 +1,6 @@
 import {
   armorStats, chargesKnown, durabilityOf, isBroken, kindKnown, levelKnown, maxDurability, CLASS_ARMOR, CLASS_ARMOR_OF, type Hero, type HeroClass,
-  type Item, itemDef, type ItemKind, itemSprite, magicMissileDamage, missileStats, SCROLL_RUNES, visiblyCursed, wandMaxCharges, weaponStats,
+  heroStr, type Item, itemDef, type ItemKind, itemSprite, magicMissileDamage, missileStats, SCROLL_RUNES, visiblyCursed, wandMaxCharges, weaponStats,
   type World,
 } from '@pd/core';
 import { t } from './i18n';
@@ -85,7 +85,7 @@ export function itemInfo(world: World, hero: Hero, item: Item): string[] {
       ...(item.imbue ? [t.imbueInfo[item.imbue]] : []),
       ...(item.kind === 'weapon.pickaxe' ? [t.pickaxeInfo(!!item.bloody)] : []),
       ...(visiblyCursed(item) ? [t.cursedInfo] : []),
-      ...(stats.str > hero.str ? [known ? t.tooHeavy : t.probablyTooHeavy] : []),
+      ...(stats.str > heroStr(hero) ? [known ? t.tooHeavy : t.probablyTooHeavy] : []),
     ];
   }
   if (category === 'armor') {
@@ -95,7 +95,7 @@ export function itemInfo(world: World, hero: Hero, item: Item): string[] {
       known ? t.armorInfo(stats.dr, stats.str) : t.armorTypicalInfo(stats.dr, stats.str),
       ...(item.glyph ? [t.glyphInfo[item.glyph]] : []), ...(visiblyCursed(item) ? [t.cursedInfo] : []),
       ...(CLASS_ARMOR.includes(item.kind) ? [t.classArmorInfo[CLASS_OF[item.kind]!], t.specialCost] : []),
-      ...(stats.str > hero.str ? [known ? t.tooHeavy : t.probablyTooHeavy] : []),
+      ...(stats.str > heroStr(hero) ? [known ? t.tooHeavy : t.probablyTooHeavy] : []),
     ];
   }
   if (category === 'missile') {

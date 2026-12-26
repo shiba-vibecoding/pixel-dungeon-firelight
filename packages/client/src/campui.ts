@@ -1,5 +1,6 @@
 import type { EffectId, HeroClass, SkinVariant } from '@pd/core';
 import { audio } from './audio';
+import { boonSprite } from './boons';
 import { Camp, type CampScene, campClasses, CAMP_ORDER, seasonOf } from './camp';
 import type { Profile } from './checked';
 import { locale, t } from './i18n';
@@ -41,6 +42,7 @@ export interface CampScreenOptions {
   onClass(heroClass: string): void;
   onContinue(): void;
   onSolo(): void;
+  expedition: { title: string; onOpen(): void };
   onDaily(): void;
   /** Shows today's board; absent without checked runs. */
   onDailyBoard?: () => void;
@@ -251,6 +253,10 @@ export function showCamp(options: CampScreenOptions): CampScreen {
   challenges.prepend(cup);
   if (on) challenges.append(el('b', { className: 'pd-ch-n', textContent: String(on) }));
   const guide = button(t.guide.tab, options.onGuide);
+  const expedition = button(options.expedition.title, options.expedition.onOpen, 'fl-exp-open');
+  const map = el('i', { className: 'pd-item' });
+  map.dataset.i = String(boonSprite('cartographer'));
+  expedition.prepend(map);
   const actions = el('div', { className: 'pd-actions' });
   if (save) {
     // The saved run's hero on the button (design v20, CampFace): a 44 px portrait, «Warrior · lv 7 · depth 9» left-aligned.
@@ -266,12 +272,12 @@ export function showCamp(options: CampScreenOptions): CampScreen {
       el('span', { className: 'pd-btn-label', textContent: t.continueRun }),
       el('span', { className: 'pd-btn-sub', textContent: t.continueMeta(t.camp.cls[avatar(save.heroClass)] ?? t.classes[save.heroClass], save.lvl, save.depth) }),
     );
-    actions.append(resume, el('div', { className: 'pd-row' }, button(t.newRun, options.onSolo), challenges), el('div', { className: 'pd-row' }, guide));
+    actions.append(resume, el('div', { className: 'pd-row' }, button(t.newRun, options.onSolo), challenges), el('div', { className: 'pd-row' }, expedition, guide));
   } else {
     const fresh = button(t.solo, options.onSolo, 'primary big stacked');
     const sub = el('span', { className: 'pd-btn-sub', textContent: t.camp.cls[first] ?? '' });
     fresh.append(sub);
-    actions.append(fresh, el('div', { className: 'pd-row' }, challenges, guide));
+    actions.append(fresh, expedition, el('div', { className: 'pd-row' }, challenges, guide));
     // The label under «New game» follows the hero on the scene.
     root.addEventListener('pd-camp-hero', () => {
       sub.textContent = t.camp.cls[avatar(camp.heroClass)] ?? '';
